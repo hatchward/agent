@@ -7,6 +7,8 @@ All notable changes to the agent images are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.8.0]
+
 ### Added
 - The Claude image declares `stream-output` in `org.hatchward.agent.features`, and
   `hatchward-configure` accepts `AGENT_OUTPUT_FORMAT=stream-json` (no other value) in
