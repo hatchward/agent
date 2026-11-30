@@ -1,4 +1,4 @@
-"""Accept public trust material, sentinels, a routed repository and companion endpoints, never credentials."""
+"""Accept public trust material, sentinels, a routed repository, the output format and companion endpoints, never credentials."""
 import base64
 import ipaddress
 import json
@@ -20,6 +20,10 @@ ALLOWED = {'GH_TOKEN', 'GITHUB_TOKEN', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_T
 # Real (non-sentinel) values naming the repository hatchward-run clones.
 REPOSITORY_KEYS = {'AGENT_REPO', 'AGENT_BASE_BRANCH'}
 REPOSITORY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+')
+# The output format the image CMD writes to stdout (stream-output feature, AG-UI spec §6.2).
+# Only stream-json is accepted; leaving the key out keeps the CMD's default.
+OUTPUT_FORMAT_KEY = 'AGENT_OUTPUT_FORMAT'
+OUTPUT_FORMAT = 'stream-json'
 # Declared-secret and endpoint env names (runner secrets spec §5.3, §6.6).
 ENV_NAME = re.compile(r'[A-Z][A-Z0-9_]{0,63}')
 RESERVED_NAMES = {'PATH', 'HOME', 'USER', 'SHELL', 'NODE_OPTIONS', 'BASH_ENV', 'ENV',
@@ -46,9 +50,11 @@ def valid_branch(name):
 
 
 def validate_env(env):
-    credentials = {k: v for k, v in env.items() if k not in REPOSITORY_KEYS}
+    credentials = {k: v for k, v in env.items() if k not in REPOSITORY_KEYS | {OUTPUT_FORMAT_KEY}}
     if set(credentials) - ALLOWED or any(v != SENTINEL for v in credentials.values()):
         raise ValueError('only literal proxy sentinels are accepted')
+    if OUTPUT_FORMAT_KEY in env and env[OUTPUT_FORMAT_KEY] != OUTPUT_FORMAT:
+        raise ValueError('AGENT_OUTPUT_FORMAT must be stream-json')
     repo = env.get('AGENT_REPO')
     if 'AGENT_REPO' in env and not (isinstance(repo, str) and REPOSITORY.fullmatch(repo)):
         raise ValueError('AGENT_REPO must be owner/name')
@@ -196,7 +202,9 @@ def validate_config(value, run=RUN):
     if set(env) & set(declared) or set(env) & set(endpoint_env) or set(declared) & set(endpoint_env):
         raise ValueError('env names must be unique')
     ssh = any(endpoint.get('sshHosts') for endpoint in endpoints)
-    if bool(ca) != bool(proxy) or ((env or declared or ssh) and not proxy):
+    # The output format is not a network setting, so a networkless run may set it too.
+    networked = set(env) - {OUTPUT_FORMAT_KEY}
+    if bool(ca) != bool(proxy) or ((networked or declared or ssh) and not proxy):
         raise ValueError('proxy and public CA must be configured together')
     if proxy:
         parsed = urlsplit(proxy)

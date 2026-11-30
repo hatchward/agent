@@ -97,7 +97,7 @@ process itself. `--init` is unnecessary; `tini` is the image's entrypoint.
 | `AGENT_PROMPT` / `AGENT_PROMPT_FILE` | CLI layer | The prompt, in that order of precedence; else the manifest's `agent.prompt` with its `task.fields` rendered as a `## Task` section. |
 | `AGENT_MODEL` | CLI layer | The model; else the manifest's `agent.model`; else the CLI default. Claude passes it as `--model`. |
 | `AGENT_MAX_TURNS` | claude | `--max-turns`, default 200. |
-| `AGENT_OUTPUT_FORMAT` | claude | `json` (default, final result only), `stream-json` (adds `--verbose`), or `text`. The runner caps combined output at 1 MiB. |
+| `AGENT_OUTPUT_FORMAT` | claude | `json` (default, final result only), `stream-json` (adds `--verbose`; stdout is then only newline-delimited JSON), or `text`. On the portable path the runner sets `stream-json` through `hatchward-configure` to record a transcript, on images whose features include `stream-output` ([docs/portable-runtime.md](docs/portable-runtime.md#stream-output-stream-output)). Otherwise the runner caps combined output at 1 MiB. |
 | `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` (+ `_FILE`) | claude | Model credential; the file form is preferred. Exported only into the exec'd `claude` process. |
 | `AGENT_PROXY_URL` | base (contract 2) | `http://user:token@host:port` of a runner-owned MITM proxy. Set: **proxy mode** — the firewall drops the domain allowlist and locks egress to this one address; `AGENT_CA_FILE` becomes required. |
 | `AGENT_CA_FILE` | base (contract 2) | PEM certificate of the proxy's CA. Required and validated (`openssl x509 -noout`) when `AGENT_PROXY_URL` is set; installed into the system trust store before anything else runs. |

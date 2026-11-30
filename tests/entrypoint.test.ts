@@ -489,6 +489,31 @@ test("proxy mode: the CA is installed before init-firewall and before the first 
   );
 });
 
+test("stream mode: a provisioning tool's stdout goes to stderr; stdout is only the command's", async () => {
+  const f = await proxyFixture({ git: true });
+  const noise = "Updating certificates in /etc/ssl/certs...";
+  const r = await run(
+    f,
+    proxyEnv(f, {
+      AGENT_OUTPUT_FORMAT: "stream-json",
+      FAKE_UPDATE_CA_STDOUT: noise,
+    }),
+  );
+  expect(r.code).toBe(0);
+  expect(r.stdout).toBe("stdin_bytes=0 stdin_is_devnull=1\n");
+  expect(r.stderr).toContain(noise);
+  const final = (await calls(f.fake, "final")).at(-1);
+  expect(final?.env.AGENT_OUTPUT_FORMAT).toBe("stream-json");
+});
+
+test("without stream mode, the entrypoint's stdout is as before", async () => {
+  const f = await proxyFixture({ git: true });
+  const noise = "Updating certificates in /etc/ssl/certs...";
+  const r = await run(f, proxyEnv(f, { FAKE_UPDATE_CA_STDOUT: noise }));
+  expect(r.code).toBe(0);
+  expect(r.stdout).toBe(`${noise}\nstdin_bytes=0 stdin_is_devnull=1\n`);
+});
+
 test("proxy mode: a missing AGENT_CA_FILE is fatal before anything runs", async () => {
   const f = await proxyFixture({ git: true });
   const env = proxyEnv(f);

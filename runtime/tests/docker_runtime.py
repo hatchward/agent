@@ -10,6 +10,9 @@ import uuid
 name = 'hw-runtime-test-' + uuid.uuid4().hex[:10]
 image = sys.argv[1]
 size_mib = int(sys.argv[2]) if len(sys.argv) > 2 else 256
+# The Claude layer runs agent-claude; the base image runs bash.
+CLAUDE = json.loads(subprocess.run(['docker', 'image', 'inspect', image, '--format', '{{json .Config.Cmd}}'],
+                                   capture_output=True, check=True).stdout) == ['agent-claude']
 
 def docker(*args, data=None, check=True):
     p = subprocess.run(['docker', *args], input=data, capture_output=True, timeout=120)
@@ -270,7 +273,9 @@ print('PASS declared env, endpoint table, links, ssh_config via hatchward-connec
 endpoints_name = name + '-endpoints'
 try:
     labels = json.loads(docker('image', 'inspect', image, '--format', '{{json .Config.Labels}}').stdout)
-    assert labels['org.hatchward.agent.features'] == 'declared-env,endpoints,ssh-client', labels
+    # The Claude layer (CMD agent-claude) adds stream-output; the base never declares it.
+    expected = 'declared-env,endpoints,ssh-client' + (',stream-output' if CLAUDE else '')
+    assert labels['org.hatchward.agent.features'] == expected, labels
     assert labels['org.hatchward.agent.slots'] == '48', labels
     start(endpoints_name)
     ca = docker('exec', endpoints_name, 'openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout',
@@ -305,3 +310,55 @@ try:
     print('PASS endpoint traffic opens a C channel with its index')
 finally:
     remove(endpoints_name)
+
+# Output format (stream-output, AG-UI spec §6.2): hatchward-configure accepts only
+# AGENT_OUTPUT_FORMAT=stream-json, networkless included; hatchward-run hands it to the
+# image command and adds nothing to stdout. On the Claude image the command is the real
+# agent-claude, with a fake claude ahead of the real one on hatchward-run's PATH, so the
+# check covers the image's whole portable launch: stdout is exactly claude's lines, and
+# the flags are stream-json --verbose only when configured. Without the key the command
+# sees no AGENT_OUTPUT_FORMAT (the base) and claude gets --output-format json (Claude).
+EMIT = r"""import json,os
+print(json.dumps({'type':'system','subtype':'init','format':os.environ.get('AGENT_OUTPUT_FORMAT')}))
+print(json.dumps({'type':'result'}))"""
+FAKE_CLAUDE = r"""set -eu
+mkdir -p /home/agent/.local/share/mise/shims
+cat > /home/agent/.local/share/mise/shims/claude <<'FAKE'
+#!/usr/bin/python3
+import json,sys
+sys.stdin.read()
+print(json.dumps({'type':'system','subtype':'init','argv':sys.argv[1:]}))
+print(json.dumps({'type':'result'}))
+FAKE
+chmod 755 /home/agent/.local/share/mise/shims/claude
+touch /workspace/file"""
+for configured in (True, False):
+    output_name = name + ('-stream' if configured else '-default')
+    try:
+        start(output_name)
+        if configured:
+            for value in ('json', 'text', ''):
+                assert docker('exec', '-i', output_name, 'hatchward-configure', check=False,
+                              data=json.dumps({'env': {'AGENT_OUTPUT_FORMAT': value}}).encode()).returncode != 0
+        config = {'env': {'AGENT_OUTPUT_FORMAT': 'stream-json'}} if configured else {}
+        docker('exec', '-i', output_name, 'hatchward-configure', data=json.dumps(config).encode())
+        if CLAUDE:
+            docker('exec', '--user', '1000:1000', output_name, 'sh', '-c', FAKE_CLAUDE)
+            command = ['-e', 'AGENT_PROMPT=hi', '-e', 'ANTHROPIC_API_KEY=test-key', output_name,
+                       'hatchward-run', 'agent-claude']
+        else:
+            command = [output_name, 'hatchward-run', '/usr/bin/python3', '-c', EMIT]
+        out = docker('exec', '-i', *command, data=b'{"agent":{}}').stdout.decode()
+        lines = out.split('\n')
+        assert lines[-1] == '' and [json.loads(line)['type'] for line in lines[:-1]] == ['system', 'result'], out
+        init = json.loads(lines[0])
+        if CLAUDE:
+            argv = init['argv']
+            fmt = argv[argv.index('--output-format') + 1]
+            assert fmt == ('stream-json' if configured else 'json'), argv
+            assert ('--verbose' in argv) == configured and '--include-partial-messages' not in argv, argv
+        else:
+            assert init['format'] == ('stream-json' if configured else None), out
+        print(f'PASS output format {"stream-json" if configured else "unset"}: stdout is only the command\'s JSON lines')
+    finally:
+        remove(output_name)

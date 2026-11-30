@@ -25,6 +25,16 @@ set -euo pipefail
 set +x
 umask 077
 
+# Stream mode (AGENT_OUTPUT_FORMAT=stream-json, the stream-output feature): stdout
+# must carry only the command's JSON lines, so anything a tool below prints to
+# stdout (update-ca-certificates does) goes to stderr instead, and fd 9 keeps the
+# real stdout for the final exec. Without stream mode nothing here changes.
+stream_stdout=0
+if [ "${AGENT_OUTPUT_FORMAT:-}" = "stream-json" ]; then
+  exec 9>&1 1>&2
+  stream_stdout=1
+fi
+
 AGENT_WORKSPACE="${AGENT_WORKSPACE:-/workspace}"
 AGENT_HOME="${AGENT_HOME:-/home/agent}"
 AGENT_RUN_DIR="${AGENT_RUN_DIR:-/run/hatchward}"
@@ -319,4 +329,5 @@ fi
 
 # 7. Drop privileges and hand over.
 export CLAUDE_PROJECT_DIR="$project_dir"
+[ "$stream_stdout" = 0 ] || exec "${DROP[@]}" "$@" 1>&9 9>&-
 exec "${DROP[@]}" "$@"
