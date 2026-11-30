@@ -41,7 +41,8 @@ COPY --chmod=755 claude/agent-claude.sh /usr/local/bin/agent-claude
 # Claude Code's newline-delimited JSON; every diagnostic goes to stderr. The
 # base image cannot promise that for an arbitrary CMD, so only this layer
 # declares it. LABEL replaces the base's list: keep it the base's features plus
-# stream-output (runtime/tests/test_configure.py checks).
+# stream-output (runtime/tests/test_configure.py checks). An image built FROM
+# this one with another CMD inherits the label and must re-declare it.
 LABEL org.hatchward.agent.features="declared-env,endpoints,ssh-client,stream-output"
 
 CMD ["agent-claude"]

@@ -143,7 +143,10 @@ stays `3`: the feature is the gate, and images on contracts 1 and 2 never stream
 
 The base image accepts the configure key too, since `hatchward-configure` is
 shared, but does not declare `stream-output`: it cannot promise NDJSON for an
-arbitrary command. `smoke.sh` checks that a stream-json run's stdout is only JSON
+arbitrary command. For the same reason, an image built `FROM` the Claude image
+that changes `CMD` inherits the label and must re-declare
+`org.hatchward.agent.features` without `stream-output`, unless its command
+keeps stdout to Claude Code's JSON lines. `smoke.sh` checks that a stream-json run's stdout is only JSON
 lines, and `docker_runtime.py` that the key reaches the command with nothing added
 to stdout.
 
