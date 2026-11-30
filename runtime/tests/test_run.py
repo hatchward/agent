@@ -171,6 +171,14 @@ class MainTests(unittest.TestCase):
         self.assertEqual(exec_env['HTTPS_PROXY'], PROXY)
         self.assertNotIn('GIT_TERMINAL_PROMPT', exec_env)
 
+    def test_output_format_reaches_the_image_command_only_when_configured(self):
+        on = self.run_main({'GH_TOKEN': 'hatchward-proxy-managed', 'AGENT_OUTPUT_FORMAT': 'stream-json'})
+        self.assertEqual(on[-1][2]['AGENT_OUTPUT_FORMAT'], 'stream-json')
+        with mock.patch.dict(module.os.environ, {}, clear=False):
+            module.os.environ.pop('AGENT_OUTPUT_FORMAT', None)
+            off = self.run_main({'GH_TOKEN': 'hatchward-proxy-managed'})
+        self.assertNotIn('AGENT_OUTPUT_FORMAT', off[-1][2])
+
     def test_clone_uses_proxy_ca_and_sentinel_without_prompting(self):
         seen = {}
         original = module.clone_repository

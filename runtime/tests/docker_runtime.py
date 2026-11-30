@@ -270,7 +270,9 @@ print('PASS declared env, endpoint table, links, ssh_config via hatchward-connec
 endpoints_name = name + '-endpoints'
 try:
     labels = json.loads(docker('image', 'inspect', image, '--format', '{{json .Config.Labels}}').stdout)
-    assert labels['org.hatchward.agent.features'] == 'declared-env,endpoints,ssh-client', labels
+    # The base image, or the Claude layer, which adds stream-output.
+    assert labels['org.hatchward.agent.features'] in (
+        'declared-env,endpoints,ssh-client', 'declared-env,endpoints,ssh-client,stream-output'), labels
     assert labels['org.hatchward.agent.slots'] == '48', labels
     start(endpoints_name)
     ca = docker('exec', endpoints_name, 'openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout',
@@ -305,3 +307,29 @@ try:
     print('PASS endpoint traffic opens a C channel with its index')
 finally:
     remove(endpoints_name)
+
+# Output format (stream-output, AG-UI spec §6.2): hatchward-configure accepts only
+# AGENT_OUTPUT_FORMAT=stream-json, networkless included; hatchward-run hands it to the
+# image command and adds nothing to stdout, so the command's NDJSON reaches the runner
+# untouched. Without the key the command's environment has no AGENT_OUTPUT_FORMAT.
+EMIT = r"""import json,os
+print(json.dumps({'type':'system','format':os.environ.get('AGENT_OUTPUT_FORMAT')}))
+print(json.dumps({'type':'result'}))"""
+for configured in (True, False):
+    output_name = name + ('-stream' if configured else '-default')
+    try:
+        start(output_name)
+        if configured:
+            for value in ('json', 'text', ''):
+                assert docker('exec', '-i', output_name, 'hatchward-configure', check=False,
+                              data=json.dumps({'env': {'AGENT_OUTPUT_FORMAT': value}}).encode()).returncode != 0
+        config = {'env': {'AGENT_OUTPUT_FORMAT': 'stream-json'}} if configured else {}
+        docker('exec', '-i', output_name, 'hatchward-configure', data=json.dumps(config).encode())
+        out = docker('exec', '-i', output_name, 'hatchward-run', '/usr/bin/python3', '-c', EMIT,
+                     data=b'{"agent":{}}').stdout.decode()
+        lines = out.split('\n')
+        assert lines[-1] == '' and [json.loads(line)['type'] for line in lines[:-1]] == ['system', 'result'], out
+        assert json.loads(lines[0])['format'] == ('stream-json' if configured else None), out
+        print(f'PASS output format {"stream-json" if configured else "unset"}: stdout is only the command\'s JSON lines')
+    finally:
+        remove(output_name)

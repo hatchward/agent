@@ -35,4 +35,13 @@ USER root
 COPY --chmod=644 claude/allow-domains.d/claude /etc/hatchward/allow-domains.d/claude
 COPY --chmod=755 claude/agent-claude.sh /usr/local/bin/agent-claude
 
+# stream-output (AG-UI run stream spec §6.2): hatchward-configure accepts
+# AGENT_OUTPUT_FORMAT=stream-json, and agent-claude then runs
+# `claude -p --output-format stream-json --verbose`, so stdout carries only
+# Claude Code's newline-delimited JSON; every diagnostic goes to stderr. The
+# base image cannot promise that for an arbitrary CMD, so only this layer
+# declares it. LABEL replaces the base's list: keep it the base's features plus
+# stream-output (runtime/tests/test_configure.py checks).
+LABEL org.hatchward.agent.features="declared-env,endpoints,ssh-client,stream-output"
+
 CMD ["agent-claude"]

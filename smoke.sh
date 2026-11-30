@@ -660,6 +660,29 @@ PYEOF
     "sni=api.anthropic.com proxyauth=ok cred=x-api-key=hatchward-proxy-managed" \
     "claude's request carried the API-key sentinel to the MITM"
   pass "proxy mode: claude -p hi --max-turns 1 works with the Anthropic API-key sentinel"
+  # Without AGENT_OUTPUT_FORMAT, stdout is one JSON result object, as before.
+  printf '%s' "$out" | python3 -c 'import json, sys; r = json.load(sys.stdin); assert r["type"] == "result", r' \
+    || fail "default output: stdout is one JSON result object: $out"
+  pass "default output: claude printed one JSON result object"
+
+  # stream-output: AGENT_OUTPUT_FORMAT=stream-json makes stdout newline-delimited
+  # JSON only (claude --output-format stream-json --verbose), every line an object,
+  # including Claude Code's init, assistant and result lines.
+  docker run --rm "${CAPS[@]}" "${PROXY_FLAGS[@]}" -v "$claude_ws":/workspace \
+    -e AGENT_PROMPT=hi -e AGENT_MAX_TURNS=1 -e ANTHROPIC_API_KEY=hatchward-proxy-managed \
+    -e AGENT_OUTPUT_FORMAT=stream-json "$claude" > "$tmp/stream.out" 2>"$last_stderr"
+  python3 - "$tmp/stream.out" <<'PYEOF' || fail "stream-json: stdout must be only JSON lines: $(head -c 2000 "$tmp/stream.out")"
+import json, sys
+data = open(sys.argv[1], encoding="utf-8").read()
+assert data.endswith("\n"), "stdout does not end with a newline"
+lines = [json.loads(line) for line in data[:-1].split("\n")]
+assert all(isinstance(line, dict) for line in lines), "a line is not a JSON object"
+types = [line.get("type") for line in lines]
+assert any(t == "system" and line.get("subtype") == "init" for t, line in zip(types, lines)), types
+assert "assistant" in types and "result" in types, types
+assert any("HATCHWARD_SMOKE_REPLY" in json.dumps(line) for line in lines if line.get("type") == "assistant"), types
+PYEOF
+  pass "stream-json: stdout is only newline-delimited JSON with init, assistant and result lines"
 
   : > "$mitm_log"
   out="$(docker run --rm "${CAPS[@]}" "${PROXY_FLAGS[@]}" -v "$claude_ws":/workspace \

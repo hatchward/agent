@@ -46,7 +46,8 @@ After `/run/hatchward/ready` appears, `hatchward-configure` accepts stdin JSON
 Empty CA and proxy enable networkless execution. Credential keys are restricted
 to GitHub/Anthropic credential names and values must be the literal
 `hatchward-proxy-managed`; real provider credentials remain on the host. The
-only other keys are the routed repository (below), whose values are real. It
+only other keys are the routed repository and the output format (below), whose
+values are real. It
 creates a bounded CA bundle and protected runtime configuration. `hatchward-import`
 extracts a stdin tar as the agent, without adopting archive owners or privileged
 modes. `hatchward-run COMMAND...` accepts a JSON execution manifest on stdin,
@@ -115,6 +116,36 @@ image command's environment.
 `hatchward-connect HOST PORT` opens an HTTP `CONNECT` through `$HTTPS_PROXY`, sending
 the proxy URL's user and password as `Proxy-Authorization: Basic`, and relays stdio
 over the tunnel. A non-2xx answer exits non-zero with the status line.
+
+## Stream output (`stream-output`)
+
+The Claude image (`ghcr.io/hatchward/agent:claude`) adds `stream-output` to
+`org.hatchward.agent.features`. The runner reads that label to decide whether it
+can record an AG-UI transcript (core's AG-UI run stream spec, §6.2). Contract
+stays `3`: the feature is the gate, and images on contracts 1 and 2 never stream.
+
+1. **Configure.** The `hatchward-configure` `env` object may carry
+   `AGENT_OUTPUT_FORMAT`, whose only accepted value is `stream-json`. Any other
+   value is rejected like any other bad key. It is not a network setting, so a
+   networkless configuration may carry it too.
+2. **Run.** `hatchward-run` passes it to the image command's environment.
+   `agent-claude` then runs
+   `claude --dangerously-skip-permissions -p --output-format stream-json --verbose`
+   with the same `--max-turns` and `--model` as before. It passes neither
+   `--include-partial-messages` (the runner translates whole records) nor
+   `--forward-subagent-text`.
+3. **Stdout.** In stream mode stdout carries only Claude Code's newline-delimited
+   JSON, one object per line. `hatchward-run`, its clone and `agent-claude` write
+   nothing to stdout; every diagnostic goes to stderr. The pinned Claude Code is
+   2.1.236, the version the runner's translator fixtures were captured from.
+4. **Unchanged without the key.** The image command's environment has no
+   `AGENT_OUTPUT_FORMAT`, and `agent-claude` prints its one `json` result as before.
+
+The base image accepts the configure key too, since `hatchward-configure` is
+shared, but does not declare `stream-output`: it cannot promise NDJSON for an
+arbitrary command. `smoke.sh` checks that a stream-json run's stdout is only JSON
+lines, and `docker_runtime.py` that the key reaches the command with nothing added
+to stdout.
 
 ## Routed repository (`org.hatchward.agent.clone="1"`)
 

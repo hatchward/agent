@@ -95,6 +95,25 @@ test("model, max-turns and output format pass through; stream-json adds --verbos
   ]);
 });
 
+test("stream-json: stdout is exactly claude's NDJSON; the script adds nothing", async () => {
+  const lines = '{"type":"system","subtype":"init"}\n{"type":"result"}\n';
+  const fake = await makeFakeBin(["claude"], {
+    claude: `${CLAUDE_BODY}\nprintf '%s' '${lines}'`,
+  });
+  cleanups.push(() => rm(fake.root, { force: true, recursive: true }));
+  const f = { ...(await fixture()), fake };
+  const r = await runScript(
+    script,
+    f.fake,
+    baseEnv(f, { AGENT_OUTPUT_FORMAT: "stream-json" }),
+  );
+  expect(r.code).toBe(0);
+  expect(r.stdout).toBe(lines);
+  const [call] = await calls(f.fake, "claude");
+  expect(call?.argv).not.toContain("--include-partial-messages");
+  expect(call?.argv).not.toContain("--forward-subagent-text");
+});
+
 test("an empty AGENT_MODEL adds no --model flag", async () => {
   const f = await fixture();
   await runScript(script, f.fake, baseEnv(f, { AGENT_MODEL: "" }));

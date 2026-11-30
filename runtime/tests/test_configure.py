@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import stat
@@ -13,6 +14,7 @@ import tempfile
 import textwrap
 import threading
 import unittest
+from unittest import mock
 MODULE = Path(__file__).resolve().parents[1] / 'configure.py'
 spec = importlib.util.spec_from_file_location('configure', MODULE)
 module = importlib.util.module_from_spec(spec)
@@ -41,6 +43,49 @@ class ConfigurationTests(unittest.TestCase):
                       {'env': {'GH_TOKEN': module.SENTINEL}}, {'env': {'AGENT_REPO': 'owner/name'}}):
             with self.assertRaises(ValueError):
                 module.validate_config(value)
+
+
+class OutputFormatKeyTests(unittest.TestCase):
+    """AGENT_OUTPUT_FORMAT, the stream-output feature's configure key (AG-UI spec §6.2)."""
+
+    def test_accepts_stream_json_networkless_and_with_the_proxy(self):
+        env = {'AGENT_OUTPUT_FORMAT': 'stream-json'}
+        self.assertEqual(module.validate_config({'env': env}), ('', '', env, []))
+        with mock.patch.object(module.ssl.SSLContext, 'load_verify_locations'):
+            full = {**env, 'ANTHROPIC_API_KEY': module.SENTINEL, 'AGENT_REPO': 'o/r'}
+            self.assertEqual(module.validate_config({**PROXY, 'env': full})[2], full)
+
+    def test_rejects_every_other_value(self):
+        for value in ('json', 'text', '', 'STREAM-JSON', 'stream-json\n', ' stream-json',
+                      module.SENTINEL, None, 1, ['stream-json']):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                module.validate_config({'env': {'AGENT_OUTPUT_FORMAT': value}})
+
+    def test_does_not_relax_credential_or_proxy_rules(self):
+        for env in ({'AGENT_OUTPUT_FORMAT': 'stream-json', 'GH_TOKEN': 'real-secret'},
+                    {'AGENT_OUTPUT_FORMAT': 'stream-json', 'AGENT_MAX_TURNS': '5'},
+                    {'AGENT_OUTPUT_FORMAT': 'stream-json', 'GH_TOKEN': module.SENTINEL},
+                    {'AGENT_OUTPUT_FORMAT': 'stream-json', 'AGENT_REPO': 'o/r'}):
+            with self.subTest(env=env), self.assertRaises(ValueError):
+                module.validate_config({'env': env})
+
+    def test_cannot_be_declared_as_a_secret_env(self):
+        with self.assertRaises(ValueError):
+            module.validate_declared_env([{'name': 'AGENT_OUTPUT_FORMAT', 'sentinel': 'hatchward-secret-x_y'}])
+
+
+class FeatureLabelTests(unittest.TestCase):
+    """The Claude layer declares stream-output on top of the base image's features."""
+
+    @staticmethod
+    def features(path):
+        text = (MODULE.parents[1] / path).read_text()
+        return re.search(r'org\.hatchward\.agent\.features="([^"]*)"', text).group(1).split(',')
+
+    def test_claude_layer_adds_stream_output_to_the_base_features(self):
+        base = self.features('Dockerfile')
+        self.assertNotIn('stream-output', base)
+        self.assertEqual(self.features('claude/Dockerfile'), [*base, 'stream-output'])
 
 
 class RepositoryKeyTests(unittest.TestCase):
