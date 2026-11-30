@@ -12,7 +12,9 @@ All notable changes to the agent images are documented here. Format follows
   `hatchward-configure` accepts `AGENT_OUTPUT_FORMAT=stream-json` (no other value) in
   its `env`. `agent-claude` then runs Claude Code with `--output-format stream-json
   --verbose`, so stdout is only newline-delimited JSON, for the runner's AG-UI
-  transcripts. Without the key nothing changes. Contract stays 3.
+  transcripts. With `AGENT_OUTPUT_FORMAT=stream-json`, the standard entrypoint
+  also sends its own tools' stdout (proxy mode's `update-ca-certificates`) to stderr.
+  Without the key nothing changes. Contract stays 3.
 
 ## [0.7.0]
 

@@ -136,7 +136,10 @@ stays `3`: the feature is the gate, and images on contracts 1 and 2 never stream
    `--forward-subagent-text`.
 3. **Stdout.** In stream mode stdout carries only Claude Code's newline-delimited
    JSON, one object per line. `hatchward-run`, its clone and `agent-claude` write
-   nothing to stdout; every diagnostic goes to stderr. The pinned Claude Code is
+   nothing to stdout; every diagnostic goes to stderr. The standard entrypoint
+   (`agent-entrypoint`) honours the same variable: with `stream-json` set, whatever
+   its own tools print to stdout (proxy mode's `update-ca-certificates` does) goes
+   to stderr, and only the command gets the real stdout. The pinned Claude Code is
    2.1.236, the version the runner's translator fixtures were captured from.
 4. **Unchanged without the key.** The image command's environment has no
    `AGENT_OUTPUT_FORMAT`, and `agent-claude` prints its one `json` result as before.

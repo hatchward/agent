@@ -136,8 +136,9 @@ exit 0
 `,
   iptables: `[ "\${FAKE_IPTABLES_FAIL-0}" = "1" ] && exit 1; exit 0`,
   ip6tables: `[ "\${FAKE_IP6TABLES_FAIL-0}" = "1" ] && exit 1; exit 0`,
-  // update-ca-certificates takes no meaningful args in this repo's usage; just record the call.
-  "update-ca-certificates": `exit 0`,
+  // update-ca-certificates takes no meaningful args in this repo's usage; just record the
+  // call. FAKE_UPDATE_CA_STDOUT models the real one's "Updating certificates..." on stdout.
+  "update-ca-certificates": `[ -z "\${FAKE_UPDATE_CA_STDOUT-}" ] || printf '%s\\n' "$FAKE_UPDATE_CA_STDOUT"; exit 0`,
 };
 
 /**

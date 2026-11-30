@@ -660,13 +660,15 @@ PYEOF
     "sni=api.anthropic.com proxyauth=ok cred=x-api-key=hatchward-proxy-managed" \
     "claude's request carried the API-key sentinel to the MITM"
   pass "proxy mode: claude -p hi --max-turns 1 works with the Anthropic API-key sentinel"
-  # Without AGENT_OUTPUT_FORMAT, stdout is one JSON result object, as before.
-  printf '%s' "$out" | python3 -c 'import json, sys; r = json.load(sys.stdin); assert r["type"] == "result", r' \
-    || fail "default output: stdout is one JSON result object: $out"
+  # Without AGENT_OUTPUT_FORMAT, claude's stdout is one JSON result object, as before.
+  # It ends stdout; proxy mode's update-ca-certificates line still comes first.
+  printf '%s' "$out" | python3 -c 'import json, sys; r = json.loads(sys.stdin.read().splitlines()[-1]); assert r["type"] == "result", r' \
+    || fail "default output: stdout ends with one JSON result object: $out"
   pass "default output: claude printed one JSON result object"
 
   # stream-output: AGENT_OUTPUT_FORMAT=stream-json makes stdout newline-delimited
-  # JSON only (claude --output-format stream-json --verbose), every line an object,
+  # JSON only (claude --output-format stream-json --verbose; the entrypoint sends
+  # its own tools' stdout, update-ca-certificates included, to stderr), every line an object,
   # including Claude Code's init, assistant and result lines.
   docker run --rm "${CAPS[@]}" "${PROXY_FLAGS[@]}" -v "$claude_ws":/workspace \
     -e AGENT_PROMPT=hi -e AGENT_MAX_TURNS=1 -e ANTHROPIC_API_KEY=hatchward-proxy-managed \
