@@ -140,7 +140,7 @@ stays `3`: the feature is the gate, and images on contracts 1 and 2 never stream
    (`agent-entrypoint`) honours the same variable: with `stream-json` set, whatever
    its own tools print to stdout (proxy mode's `update-ca-certificates` does) goes
    to stderr, and only the command gets the real stdout. The pinned Claude Code is
-   2.1.236, the version the runner's translator fixtures were captured from.
+   2.1.337; the runner's translator fixtures were captured from 2.1.236.
 4. **Unchanged without the key.** The image command's environment has no
    `AGENT_OUTPUT_FORMAT`, and `agent-claude` prints its one `json` result as before.
 
