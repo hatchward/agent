@@ -153,6 +153,49 @@ keeps stdout to Claude Code's JSON lines. `smoke.sh` checks that a stream-json r
 lines, and `docker_runtime.py` that the key reaches the command with nothing added
 to stdout.
 
+## Questions (`questions`)
+
+The Claude image adds `questions` to `org.hatchward.agent.features`. It lets an
+agent ask a person one question on its board item, and gives the next run the
+answer (core's AG-UI stage 3 spec, §4.3). The runner reports the same feature
+name, and the scheduler offers questions only to a runner that reports it. If a
+manifest carries an answer and the image lacks the feature, the runner fails the
+run rather than drop the answer. Contract stays `3`: the feature is the gate.
+
+1. **Offered.** The manifest carries an optional `questions` object only when
+   the run is offered questions. Without it, nothing below happens and the
+   prompt is unchanged.
+2. **Prompt.** `agent_resolve_prompt` (`lib/prompt.sh`) appends a
+   `## Asking a question` section to every prompt source, `AGENT_PROMPT` and
+   `AGENT_PROMPT_FILE` included. It tells the agent when to ask, never to ask
+   for a password, key or token, and to stop and end its turn once the
+   question is sent.
+3. **Asking.** `hatchward-ask QUESTION` (or the question on stdin) posts one
+   `BoardActionRequestV1` with `action: "ask"` and `input.question` to
+   `POST /v1/actions` on `$HATCHWARD_ASSIGNMENT_ACTION_SOCKET`, with the
+   manifest's `assignmentId` and `task.externalTaskId` and a fresh
+   `operationId`. The question is trimmed and must be 1 to 2,000 Unicode code
+   points. Exit 0 means the runner answered 202. Exit 1 means it refused the
+   question, for example a second ask in the same run, or the socket could not
+   be reached. Exit 2 means nothing was sent: there is no manifest, the run is
+   not offered questions, or the question is empty or too long. The runner,
+   not the helper, waits for the board writes.
+4. **The answer.** On a run that follows a question, `questions.answer` holds
+   the question and up to 20 comments, which the runner has already scrubbed.
+   The prompt gains a `## Answer to an earlier question` section before the
+   ask section. It quotes the question and each reply line by line, so that
+   reply text cannot start a section of its own. It names each reply's author
+   as the provider reports it: `GitHub user @login`, never a display name, and
+   `Notion member "name" (user ID id)`. It falls back to the user ID when the
+   provider gives neither. It says when the item came back with no reply, and
+   when replies were left out or cut.
+
+The base image ships `hatchward-ask` but does not declare `questions`: it has
+no prompt to put an answer in. An image built `FROM` the Claude image that
+changes `CMD` inherits the label, and must re-declare
+`org.hatchward.agent.features` without `questions` unless its command renders
+the answer.
+
 ## Routed repository (`org.hatchward.agent.clone="1"`)
 
 Images labelled `org.hatchward.agent.clone="1"` can clone the assignment's

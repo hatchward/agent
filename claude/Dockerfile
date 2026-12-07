@@ -40,9 +40,18 @@ COPY --chmod=755 claude/agent-claude.sh /usr/local/bin/agent-claude
 # `claude -p --output-format stream-json --verbose`, so stdout carries only
 # Claude Code's newline-delimited JSON; every diagnostic goes to stderr. The
 # base image cannot promise that for an arbitrary CMD, so only this layer
-# declares it. LABEL replaces the base's list: keep it the base's features plus
-# stream-output (runtime/tests/test_configure.py checks). An image built FROM
-# this one with another CMD inherits the label and must re-declare it.
-LABEL org.hatchward.agent.features="declared-env,endpoints,ssh-client,stream-output"
+# declares it.
+#
+# questions (core's AG-UI stage 3 spec §4.3): agent-claude's prompt carries the
+# manifest's `questions` (how to ask with hatchward-ask, and an earlier
+# question's answer, attributed to the board users who wrote it). The base
+# image has hatchward-ask but no prompt to put an answer in, so only this
+# layer declares it.
+#
+# LABEL replaces the base's list: keep it the base's features plus
+# stream-output and questions (runtime/tests/test_configure.py checks). An
+# image built FROM this one with another CMD inherits the label and must
+# re-declare it.
+LABEL org.hatchward.agent.features="declared-env,endpoints,ssh-client,stream-output,questions"
 
 CMD ["agent-claude"]
