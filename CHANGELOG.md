@@ -7,6 +7,13 @@ All notable changes to the agent images are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.8.1]
+
+### Fixed
+- The Claude image pins Claude Code 2.1.337 (was 2.1.236). The API now rejects
+  2.1.236 for current models, so every run on `claude-v0.8.0` failed. Contract
+  stays 3.
+
 ## [0.8.0]
 
 ### Added
