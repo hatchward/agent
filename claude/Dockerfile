@@ -18,7 +18,7 @@ FROM ${BASE_IMAGE}
 # Claude Code release. The installer verifies the download against the
 # published manifest checksum; auto-update is off, so this pin is the only way
 # the CLI version changes. Bump deliberately.
-ARG CLAUDE_VERSION=2.1.236
+ARG CLAUDE_VERSION=2.1.337
 
 # AGENT_STAGE_VARS names the credential variables the base entrypoint stages
 # as files (a list of names, not values).
