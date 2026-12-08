@@ -45,7 +45,7 @@ length="$(jq -rn --arg q "$question" '$q | gsub("^\\s+|\\s+$"; "") | length')"
 
 [ -S "$socket" ] || fatal "no action socket at $socket"
 
-operation_id="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr 'A-Z' 'a-z')"
+operation_id="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr '[:upper:]' '[:lower:]')"
 request="$(jq -c --arg op "$operation_id" --arg q "$question" '{
   contractVersion: "1",
   operationId: $op,

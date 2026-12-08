@@ -835,6 +835,7 @@ labels="$(docker image inspect "$base" --format '{{index .Config.Labels "org.hat
 case ",$labels," in *,questions,*) fail "the base image declares questions: $labels";; esac
 printf '%s' '{"assignmentId":"10000000-0000-4000-8000-000000000001","agent":{"prompt":"Ask."},"task":{"externalTaskId":"50000000-0000-4000-8000-000000000001","fields":[{"field":"title","value":"T"}]},"questions":{"answer":{"questionId":"20000000-0000-4000-8000-000000000002","question":"Which database?","comments":[{"author":{"provider":"github_projects","id":"583231","login":"octocat","name":null},"createdAt":"2026-12-07T10:00:00Z","text":"Use staging."}],"truncated":false}}}' \
   > "$tmp/questions.json"
+# shellcheck disable=SC2016 # the probe runs inside the container, which expands it
 ask_probe='
 set -e
 python3 - <<"EOF" &
