@@ -7,6 +7,8 @@ All notable changes to the agent images are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.9.0]
+
 ### Added
 - The Claude image declares `questions` in `org.hatchward.agent.features`, for
   AG-UI stage 3's board questions. A new `hatchward-ask` helper in the base image
