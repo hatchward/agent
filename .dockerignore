@@ -5,6 +5,7 @@
 !init-firewall.sh
 !firewall-refresh.sh
 !egress-check.sh
+!hatchward-ask.sh
 !lib/
 !allow-domains.d/
 !allow-ranges.d/

@@ -7,6 +7,15 @@ All notable changes to the agent images are documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+- The Claude image declares `questions` in `org.hatchward.agent.features`, for
+  AG-UI stage 3's board questions. A new `hatchward-ask` helper in the base image
+  posts one `ask` action to the runner's action socket. When the manifest carries
+  `questions`, `agent-claude`'s prompt explains how to ask and that the agent
+  must stop once it has. A `questions.answer` from an earlier run is quoted with
+  each reply attributed to its GitHub login or Notion member. Without
+  `questions` in the manifest nothing changes. Contract stays 3.
+
 ## [0.8.1]
 
 ### Fixed

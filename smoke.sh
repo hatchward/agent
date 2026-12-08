@@ -823,4 +823,52 @@ contains "$(cat "$last_stderr")" "agent-firewall-refresh: refreshing every 2s" "
 contains "$check" "ok	github.com" "agent-egress-check reports coverage"
 pass "firewall refresher: root-owned, unkillable by the agent, allowlist intact"
 
+# 12. Questions (core's AG-UI stage 3 spec §4.3): the Claude image declares the
+# feature, its prompt carries an offered run's questions sections, and the real
+# hatchward-ask posts one `ask` request to a stand-in for the runner's action
+# socket, with the manifest's IDs, from the agent user, in the runner's launch
+# shape (--network none, the manifest on stdin).
+labels="$(docker image inspect "$claude" --format '{{index .Config.Labels "org.hatchward.agent.features"}}')"
+[ "$labels" = "declared-env,endpoints,ssh-client,stream-output,questions" ] ||
+  fail "claude features label: $labels"
+labels="$(docker image inspect "$base" --format '{{index .Config.Labels "org.hatchward.agent.features"}}')"
+case ",$labels," in *,questions,*) fail "the base image declares questions: $labels";; esac
+printf '%s' '{"assignmentId":"10000000-0000-4000-8000-000000000001","agent":{"prompt":"Ask."},"task":{"externalTaskId":"50000000-0000-4000-8000-000000000001","fields":[{"field":"title","value":"T"}]},"questions":{"answer":{"questionId":"20000000-0000-4000-8000-000000000002","question":"Which database?","comments":[{"author":{"provider":"github_projects","id":"583231","login":"octocat","name":null},"createdAt":"2026-12-07T10:00:00Z","text":"Use staging."}],"truncated":false}}}' \
+  > "$tmp/questions.json"
+# shellcheck disable=SC2016 # the probe runs inside the container, which expands it
+ask_probe='
+set -e
+python3 - <<"EOF" &
+import http.server, json, os, socketserver
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        print("request=" + self.path + " " + json.dumps(body, sort_keys=True), flush=True)
+        self.send_response(202); self.send_header("Content-Length", "0"); self.end_headers()
+    def log_message(self, *args): pass
+class Server(socketserver.UnixStreamServer):
+    def get_request(self):
+        request, _ = super().get_request(); return request, ("local", 0)
+server = Server("/tmp/actions.sock", Handler)
+open("/tmp/ready", "w").close()
+server.handle_request()
+EOF
+while [ ! -e /tmp/ready ]; do sleep 0.1; done
+. /usr/local/lib/hatchward/prompt.sh
+agent_resolve_prompt | grep -E "^(## |### |> )"
+HATCHWARD_ASSIGNMENT_ACTION_SOCKET=/tmp/actions.sock hatchward-ask "Staging or prod?"
+wait
+printf "uid=%s\n" "$(id -u)"'
+docker create -i --name smoke-questions "${CAPS[@]}" --network none "$claude" sh -c "$ask_probe" >/dev/null
+out="$(docker start -a -i smoke-questions < "$tmp/questions.json" 2>"$last_stderr")"
+docker rm -f smoke-questions >/dev/null
+contains "$out" "## Answer to an earlier question" "answer section in the prompt"
+contains "$out" "### Reply 1, from GitHub user @octocat at 2026-12-07T10:00:00Z" "reply attributed to the login"
+contains "$out" "> Use staging." "reply quoted"
+contains "$out" "## Asking a question" "ask section in the prompt"
+contains "$out" "Question sent." "hatchward-ask succeeded"
+contains "$out" 'request=/v1/actions {"action": "ask", "assignmentId": "10000000-0000-4000-8000-000000000001", "contractVersion": "1", "externalTaskId": "50000000-0000-4000-8000-000000000001", "input": {"question": "Staging or prod?"}, "operationId": "' "ask request shape"
+contains "$out" "uid=1000" "asked as the agent"
+pass "questions: feature declared on the Claude image only, prompt sections, hatchward-ask posts one ask"
+
 echo "smoke: all checks passed"

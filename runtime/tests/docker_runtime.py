@@ -273,8 +273,8 @@ print('PASS declared env, endpoint table, links, ssh_config via hatchward-connec
 endpoints_name = name + '-endpoints'
 try:
     labels = json.loads(docker('image', 'inspect', image, '--format', '{{json .Config.Labels}}').stdout)
-    # The Claude layer (CMD agent-claude) adds stream-output; the base never declares it.
-    expected = 'declared-env,endpoints,ssh-client' + (',stream-output' if CLAUDE else '')
+    # The Claude layer (CMD agent-claude) adds stream-output and questions; the base declares neither.
+    expected = 'declared-env,endpoints,ssh-client' + (',stream-output,questions' if CLAUDE else '')
     assert labels['org.hatchward.agent.features'] == expected, labels
     assert labels['org.hatchward.agent.slots'] == '48', labels
     start(endpoints_name)
