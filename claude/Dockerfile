@@ -20,6 +20,12 @@ FROM ${BASE_IMAGE}
 # the CLI version changes. Bump deliberately.
 ARG CLAUDE_VERSION=2.1.337
 
+# riprap release (core's workflow stages spec §6.2, owner decision D5): its
+# skills run each workflow role. Cloned at the tag and checked against the
+# commit, so a moved tag fails the build. Bump both deliberately.
+ARG RIPRAP_VERSION=0.14.1
+ARG RIPRAP_COMMIT=77e13382a5d5ca1f094dec20a9a8f9c9df38f7bf
+
 # AGENT_STAGE_VARS names the credential variables the base entrypoint stages
 # as files (a list of names, not values).
 ENV DISABLE_AUTOUPDATER=1 \
@@ -27,13 +33,43 @@ ENV DISABLE_AUTOUPDATER=1 \
     CLAUDE_PROJECT_DIR=/workspace \
     AGENT_STAGE_VARS="GH_TOKEN ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN"
 
+# riprap, read-only under /opt/riprap. The image runs three of its guardrail
+# scripts itself, with the libraries they source (hatchward-guardrail): the
+# plugin runs them only from a repository that installed them.
+RUN git clone --quiet --depth 1 --branch "v${RIPRAP_VERSION}" \
+      https://github.com/influpert/riprap /opt/riprap && \
+    test "$(git -C /opt/riprap rev-parse HEAD)" = "${RIPRAP_COMMIT}" && \
+    rm -rf /opt/riprap/.git && \
+    jq -e --arg v "${RIPRAP_VERSION}" '.metadata.version == $v' \
+      /opt/riprap/.claude-plugin/marketplace.json >/dev/null && \
+    hooks=/usr/local/lib/hatchward/riprap-hooks && \
+    mkdir -p "$hooks/claude" && \
+    cp -R /opt/riprap/plugin/payload/bin/hooks/riprap/lib "$hooks/lib" && \
+    for name in block-destructive-outside-cwd block-unreviewed-merge lint-secrets; do \
+      install -m 0755 "/opt/riprap/plugin/payload/bin/hooks/riprap/claude/$name.sh" "$hooks/claude/"; \
+    done && \
+    chmod -R a+rX,go-w /opt/riprap "$hooks"
+
 USER agent
 RUN curl -fsSL https://claude.ai/install.sh | bash -s -- "${CLAUDE_VERSION}" && \
     /home/agent/.local/bin/claude --version | grep -F "${CLAUDE_VERSION}"
+# riprap as a user-scope plugin, from a local-directory marketplace: a refresh
+# re-reads /opt/riprap and fetches nothing, so a run never needs github.com
+# for it, and DISABLE_AUTOUPDATER=1 keeps the pin.
+RUN /home/agent/.local/bin/claude plugin marketplace add /opt/riprap && \
+    /home/agent/.local/bin/claude plugin install riprap@influpert --scope user && \
+    /home/agent/.local/bin/claude plugin list | grep -F "riprap@influpert" && \
+    test -d "/home/agent/.claude/plugins/cache/influpert/riprap/${RIPRAP_VERSION}/skills/implement"
 USER root
 
 COPY --chmod=644 claude/allow-domains.d/claude /etc/hatchward/allow-domains.d/claude
 COPY --chmod=755 claude/agent-claude.sh /usr/local/bin/agent-claude
+COPY claude/roles/ /usr/local/lib/hatchward/roles/
+RUN chmod 0755 /usr/local/lib/hatchward/roles && chmod 0644 /usr/local/lib/hatchward/roles/*.md
+COPY --chmod=755 claude/hatchward-guardrail.sh /usr/local/bin/hatchward-guardrail
+# Managed settings override every other settings file, so this one holds the
+# three guardrail hooks and nothing else (tests/guardrail.test.ts checks).
+COPY --chmod=644 claude/managed-settings.json /etc/claude-code/managed-settings.json
 
 # stream-output (AG-UI run stream spec §6.2): hatchward-configure accepts
 # AGENT_OUTPUT_FORMAT=stream-json, and agent-claude then runs
@@ -48,10 +84,16 @@ COPY --chmod=755 claude/agent-claude.sh /usr/local/bin/agent-claude
 # image has hatchward-ask but no prompt to put an answer in, so only this
 # layer declares it.
 #
+# workflow-outcome (core's workflow stages spec §6.1, §6.2): agent-claude's
+# prompt carries the manifest's `workflow` (the stage, its role text from
+# roles/, earlier stages' outcomes, and how to finish with hatchward-outcome),
+# and riprap runs the role. The runner rejects a workflow offer whose cached
+# image lacks it.
+#
 # LABEL replaces the base's list: keep it the base's features plus
-# stream-output and questions (runtime/tests/test_configure.py checks). An
-# image built FROM this one with another CMD inherits the label and must
-# re-declare it.
-LABEL org.hatchward.agent.features="declared-env,endpoints,ssh-client,stream-output,questions"
+# stream-output, questions and workflow-outcome
+# (runtime/tests/test_configure.py checks). An image built FROM this one with
+# another CMD inherits the label and must re-declare it.
+LABEL org.hatchward.agent.features="declared-env,endpoints,ssh-client,stream-output,questions,workflow-outcome"
 
 CMD ["agent-claude"]

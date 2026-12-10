@@ -135,7 +135,9 @@ test("sends only outcome and summary when no pull request or details are given, 
     stdin: "Two blockers.\nSee the review.\n",
   });
   expect(r.code).toBe(0);
-  expect((f.received[0]?.body as { input: unknown }).input).toEqual({
+  expect(
+    (f.received[0]?.body as { input: unknown } | undefined)?.input,
+  ).toEqual({
     outcome: "changes_requested",
     summary: "Two blockers.\nSee the review.",
   });
@@ -276,7 +278,10 @@ test("sends a request of exactly 64 KiB, the runner's limit, byte for byte", asy
   // is two bytes, which keeps the fill within the details' 49,152 characters.
   const details = join(f.work, "exact.md");
   const fill = LIMIT - envelope - ',"details":""'.length;
-  await Bun.write(details, "é".repeat(Math.floor(fill / 2)) + "a".repeat(fill % 2));
+  await Bun.write(
+    details,
+    "é".repeat(Math.floor(fill / 2)) + "a".repeat(fill % 2),
+  );
   const r = await runScript(script, f.fake, f.env, {
     args: ["ready_to_merge", "--summary", "S", "--details-file", details],
   });
@@ -286,7 +291,8 @@ test("sends a request of exactly 64 KiB, the runner's limit, byte for byte", asy
   // Every multibyte character arrives intact, including those that straddle
   // a reader's chunk boundaries.
   expect(
-    (f.received[0]?.body as { input: { details: string } }).input.details,
+    (f.received[0]?.body as { input: { details: string } } | undefined)?.input
+      .details,
   ).toBe(await Bun.file(details).text());
 });
 

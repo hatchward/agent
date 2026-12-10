@@ -7,6 +7,25 @@ All notable changes to the agent images are documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+- The Claude image declares `workflow-outcome` in `org.hatchward.agent.features`,
+  for core's workflow stages. A new `hatchward-outcome` helper in the base image
+  posts one `outcome` action to the runner's action socket, checking the
+  encoded request against the runner's 64 KiB limit and saying how much to cut.
+  When the manifest carries `workflow`, `agent-claude`'s prompt gains
+  `## Your stage` (with the role's text), `## Earlier stages` (earlier outcomes,
+  quoted as data) and `## How to finish`. Contract stays 3.
+- The Claude image installs riprap 0.14.1 as a user-scope Claude Code plugin from
+  a local marketplace, so nothing is fetched at run time, and runs three of its
+  guardrails (`block-destructive-outside-cwd`, `block-unreviewed-merge`,
+  `lint-secrets`) from managed settings unless the repository has its own copy.
+
+### Changed
+- Every Claude run's prompt ends with a `## Files to leave alone` section, and
+  `agent-claude` writes riprap's answers file, git-excluded with `tmp/`, when
+  the repository has none, so riprap's files and `CLAUDE.md` edits stay out of
+  the run's commits.
+
 ## [0.9.0]
 
 ### Added

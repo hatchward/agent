@@ -12,7 +12,7 @@ workspace is either cloned fresh or used exactly as provided.
 | Image | Source | Adds |
 |---|---|---|
 | `ghcr.io/hatchward/agent:base` | `Dockerfile` | Debian trixie, git + git-lfs, gh, jq, tini, the egress firewall, a uid-1000 `agent` user, mise |
-| `ghcr.io/hatchward/agent:claude` | `claude/Dockerfile` | Claude Code CLI (pinned) and the `agent-claude` CMD |
+| `ghcr.io/hatchward/agent:claude` | `claude/Dockerfile` | Claude Code CLI (pinned), riprap (pinned, as a plugin, with three managed guardrail hooks), the workflow role texts, and the `agent-claude` CMD |
 
 Versions will be release tags: `:base-vX.Y.Z` and `:claude-vX.Y.Z` immutable, `:base`
 and `:claude` moving; project configuration must pin a versioned tag. **Nothing publishes
@@ -92,9 +92,9 @@ process itself. `--init` is unnecessary; `tini` is the image's entrypoint.
 | `AGENT_FIREWALL_REFRESH` | base | Seconds between allowlist refreshes: the firewall re-resolves its hostnames and adds rules for new public addresses for the life of the run. Default `60`; `0` disables (boot-time resolution only, as before). Ignored in proxy mode and with `AGENT_FIREWALL=0`. |
 | `AGENT_FIREWALL_RULE_CAP` | base | Upper bound on the firewall's address rules; once reached, the refresher adds nothing more and logs one warning. Default `2048`. |
 | `AGENT_VERBOSE` | base | `1` logs the effective egress allowlist, and each address resolved for it, on stderr. |
-| `HATCHWARD_ASSIGNMENT_ACTION_SOCKET` | base | Set by the runner; passed through untouched. Unix-socket bind mounts work on Linux hosts only. `hatchward-ask` posts the agent's question to it. |
+| `HATCHWARD_ASSIGNMENT_ACTION_SOCKET` | base | Set by the runner; passed through untouched. Unix-socket bind mounts work on Linux hosts only. `hatchward-ask` posts the agent's question to it, and `hatchward-outcome` a workflow stage's outcome. |
 | stdin | base | A non-TTY stdin is saved as `/run/hatchward/manifest.json` (the runner's execution manifest) and detached. The caller must close stdin; a pipe held open blocks the boot. |
-| `AGENT_PROMPT` / `AGENT_PROMPT_FILE` | CLI layer | The prompt, in that order of precedence; else the manifest's `agent.prompt` with its `task.fields` rendered as a `## Task` section. When the manifest carries `questions`, every source gets the questions sections appended ([docs/portable-runtime.md](docs/portable-runtime.md#questions-questions)). |
+| `AGENT_PROMPT` / `AGENT_PROMPT_FILE` | CLI layer | The prompt, in that order of precedence; else the manifest's `agent.prompt` with its `task.fields` rendered as a `## Task` section. When the manifest carries `workflow` or `questions`, every source gets their sections appended ([workflow](docs/portable-runtime.md#workflow-stages-workflow-outcome), [questions](docs/portable-runtime.md#questions-questions)), and every prompt ends with a `## Files to leave alone` section. |
 | `AGENT_MODEL` | CLI layer | The model; else the manifest's `agent.model`; else the CLI default. Claude passes it as `--model`. |
 | `AGENT_MAX_TURNS` | claude | `--max-turns`, default 200. |
 | `AGENT_OUTPUT_FORMAT` | claude | `json` (default, final result only), `stream-json` (adds `--verbose`; stdout is then only newline-delimited JSON), or `text`. On the portable path the runner sets `stream-json` through `hatchward-configure` to record a transcript, on images whose features include `stream-output` ([docs/portable-runtime.md](docs/portable-runtime.md#stream-output-stream-output)). Otherwise the runner caps combined output at 1 MiB. |

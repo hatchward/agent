@@ -608,9 +608,7 @@ test("agent_resolve_prompt renders the stage, its role text, the earlier stages 
     "Work on the branch `hatchward/t-4f1c9e2a`. Before you change anything, check whether it already exists",
   );
   expect(how).toContain("git ls-remote --heads origin hatchward/t-4f1c9e2a");
-  expect(how).toContain(
-    "gh pr list --head hatchward/t-4f1c9e2a --state open",
-  );
+  expect(how).toContain("gh pr list --head hatchward/t-4f1c9e2a --state open");
   expect(how).toContain("- `done`: The pull request is open and green.");
   expect(how).toContain("- `needs_design`\n");
   expect(how).toContain(

@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/local/bin/hatchward-guardrail block-destructive-outside-cwd"
+          },
+          {
+            "type": "command",
+            "command": "/usr/local/bin/hatchward-guardrail block-unreviewed-merge"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|Read|Grep|Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/local/bin/hatchward-guardrail lint-secrets"
+          }
+        ]
+      }
+    ]
+  }
+}

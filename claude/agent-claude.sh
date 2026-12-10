@@ -27,6 +27,74 @@ if [ -z "$(find "$AGENT_WORKSPACE" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/n
   fatal "/workspace is empty — pre-clone the workspace or set AGENT_REPO"
 fi
 
+# riprap's answers (workflow stages spec §6.2). riprap reads its answers only
+# from the repository; without them it decides unattended and writes them to
+# .riprap/instructions/riprap-skills.md, which would land in the pull request.
+# So when the repository has no answers file, write one and exclude it, and
+# tmp/ where riprap keeps plans and handoffs, through .git/info/exclude, which
+# is local and never committed. A repository's own file is never touched.
+write_riprap_answers() {
+  local ws="$AGENT_WORKSPACE" answers=".riprap/instructions/riprap-skills.md"
+  local exclude base branch_line manifest entry
+  exclude="$(git -C "$ws" rev-parse --git-path info/exclude 2>/dev/null)" || return 0
+  case "$exclude" in /*) ;; *) exclude="$ws/$exclude" ;; esac
+  [ ! -e "$ws/$answers" ] || return 0
+
+  base="${AGENT_BASE_BRANCH:-}"
+  if [ -z "$base" ]; then
+    base="$(git -C "$ws" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+    base="${base#origin/}"
+  fi
+  [ -n "$base" ] || base="$(git -C "$ws" symbolic-ref --quiet --short HEAD 2>/dev/null || echo main)"
+
+  manifest="$(agent_manifest_file)"
+  branch_line="- Branch naming: the repository's own convention, from the branches of its merged pull requests"
+  if [ -s "$manifest" ] && jq -e '.workflow.branch | strings' "$manifest" >/dev/null 2>&1; then
+    branch_line="- Branch naming: \`$(jq -r '.workflow.branch' "$manifest")\` exactly — this task's workflow branch, for every stage and retry"
+  fi
+
+  mkdir -p "$ws/.riprap/instructions" "$(dirname "$exclude")"
+  cat > "$ws/$answers" <<EOF
+# riprap skill answers
+
+Written by the Hatchward agent image for this run and excluded from git: the
+repository has no answers file of its own. Don't edit it.
+
+## riprap:implement
+
+- Base branch: \`$base\`
+- Isolation: the current checkout — the run's container is the isolation
+- Where plans land: in the task — the prompt's \`## Earlier stages\` section, or the task itself
+$branch_line
+- Stack commands: the repository's own, from its README, CI workflows and package manifests
+
+## riprap:architect
+
+- Where plans land: \`tmp/riprap/plan-<slug>.md\`
+- Tracker: none — the file is the record
+- Design surface: none
+- Base branch: \`$base\`
+
+## riprap:review
+
+- Base branch: \`$base\`
+- Forge: \`gh\`, authenticated
+- Where a review lands: a pull request comment
+- Extra blast-radius paths: none
+EOF
+
+  touch "$exclude"
+  for entry in "/$answers" "/tmp/"; do
+    grep -qxF -- "$entry" "$exclude" && continue
+    # A file without a final newline would otherwise run two entries together.
+    [ ! -s "$exclude" ] || [ -z "$(tail -c 1 "$exclude")" ] || printf '\n' >> "$exclude"
+    printf '%s\n' "$entry" >> "$exclude"
+  done
+}
+# Not a reason to fail the run: without the file riprap still works, and the
+# prompt's files section keeps its writes out of the commit.
+write_riprap_answers || echo "agent-claude: could not write riprap's answers file; continuing without it" >&2
+
 prompt="$(agent_resolve_prompt)" || exit $?
 model="$(agent_resolve_model)"
 
