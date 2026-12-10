@@ -69,6 +69,9 @@ RUN chmod 0755 /usr/local/lib/hatchward/roles && chmod 0644 /usr/local/lib/hatch
 COPY --chmod=755 claude/hatchward-guardrail.sh /usr/local/bin/hatchward-guardrail
 # Managed settings override every other settings file, so this one holds the
 # three guardrail hooks and nothing else (tests/guardrail.test.ts checks).
+# The directory is created first: COPY --chmod would give it the file's 0644,
+# and the agent could then not read the settings, so no guardrail would load.
+RUN install -d -m 0755 /etc/claude-code
 COPY --chmod=644 claude/managed-settings.json /etc/claude-code/managed-settings.json
 
 # stream-output (AG-UI run stream spec §6.2): hatchward-configure accepts

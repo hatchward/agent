@@ -911,7 +911,7 @@ agent_resolve_prompt | grep -E "^(## |### |> |You are this task|      hatchward-
 # 17,000 ducks: within the 49,152-character details limit, 68,000 UTF-8 bytes.
 python3 -c "open(\"/tmp/plan.md\", \"w\").write(\"\U0001F986\" * 17000)"
 set +e
-HATCHWARD_OUTCOME_DRY_RUN=1 hatchward-outcome done --summary "Plan." --details-file /tmp/plan.md
+HATCHWARD_OUTCOME_DRY_RUN=1 hatchward-outcome done --summary "Plan." --details-file /tmp/plan.md 2>&1
 printf "dry-run-exit=%s\n" "$?"
 set -e
 HATCHWARD_ASSIGNMENT_ACTION_SOCKET=/tmp/actions.sock hatchward-outcome done --summary "Opened the PR." --pr https://github.com/hatchward/agent/pull/1
@@ -921,6 +921,7 @@ wait
 claude plugin list 2>&1 | grep -F riprap
 claude plugin details riprap@influpert 2>&1 | grep -E -i "riprap|architect|implement|review|release" | head -n 12
 jq -r "to_entries[] | \"marketplace=\(.key) source=\(.value.source.source):\(.value.source.path // .value.source.repo)\"" ~/.claude/plugins/known_marketplaces.json
+# Claude Code reads the managed settings as this user: unreadable, no hook loads.
 printf "managed-keys=%s\n" "$(jq -c "keys" /etc/claude-code/managed-settings.json)"
 set +e
 printf "%s" "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"gh pr merge 1 --squash\"},\"cwd\":\"/workspace\"}" |
