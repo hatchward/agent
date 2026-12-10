@@ -209,7 +209,7 @@ older image never takes one. Contract stays `3`: the feature is the gate.
    `developer`, `reviewer`, `release` or `custom`), the stage's `outcomes`
    (`{name, description?}`), the task's `branch`, and `history`, the outcomes
    of the task's earlier assignments, oldest first. Without it, nothing below
-   happens except the files section (step 5).
+   happens except steps 4–6, which apply to every run.
 2. **Prompt.** `agent_resolve_prompt` appends, after `## Task` and before the
    questions sections, on every prompt source: `## Your stage` (the stage and
    the role text from `/usr/local/lib/hatchward/roles/<role>.md`; none for
@@ -230,28 +230,40 @@ older image never takes one. Contract stays `3`: the feature is the gate.
    runner answered 202, 1 it refused or could not be reached, 2 nothing was
    sent. `HATCHWARD_OUTCOME_DRY_RUN=1` prints the request instead of sending
    it.
-4. **riprap.** The image pins a riprap release (`RIPRAP_VERSION`,
+4. **riprap, in every run.** The image pins a riprap release (`RIPRAP_VERSION`,
    `RIPRAP_COMMIT`) under `/opt/riprap` and installs it as a user-scope plugin
    from that local-directory marketplace, so no refresh fetches and no run
-   needs `github.com` for it. Each role text runs riprap's skill for the role.
-   The image runs three of riprap's guardrails itself, through managed settings
-   at `/etc/claude-code/managed-settings.json` that hold only those hooks:
-   `block-destructive-outside-cwd`, `block-unreviewed-merge` and
-   `lint-secrets`, each via `hatchward-guardrail`, which does nothing when the
-   repository has its own copy (the plugin runs that one).
-5. **Files riprap writes.** In every run, workflow or not, `agent-claude`
-   writes riprap's answers file (`.riprap/instructions/riprap-skills.md`) when
-   the repository has none, and adds it and `tmp/` to `.git/info/exclude`. A
-   repository's own answers file is never touched. Every prompt ends with a
+   needs `github.com` for it. Every Claude run, workflow or not, gets riprap's
+   session-start router and skills (owner decision D5); each role text runs the
+   role's skill.
+5. **Guardrails, in every run.** Three of riprap's guardrails run from managed
+   settings at `/etc/claude-code/managed-settings.json`, which hold only those
+   hooks: `block-destructive-outside-cwd`, `block-unreviewed-merge` and
+   `lint-secrets`, each via `hatchward-guardrail`. A project can't switch them
+   off, because managed settings outrank its own. When the repository has its
+   own executable copy of one, the plugin runs that and the image's copy is
+   skipped; `agent-claude` decides which, once, before the agent starts, so a
+   script written during the run doesn't count. They are best-effort pattern
+   checks, not a boundary. Expect false positives such as `rm -rf` outside the
+   working directory and token-shaped test fixtures; the agent gets the reason.
+6. **Files riprap writes.** In every run, `agent-claude` adds `/tmp/` to
+   `.git/info/exclude` (so a repository's own top-level `tmp/` is left out of
+   the run's commits), and writes riprap's answers file
+   (`.riprap/instructions/riprap-skills.md`, excluded the same way) unless the
+   repository has its own. A file the image wrote on an earlier run of a
+   reused workspace is recognised by its marker line and rewritten. Nothing is
+   written through a symlink. Every prompt ends with a
    `## Files to leave alone` section: no riprap lessons, handoffs or answers
-   and no `CLAUDE.md` edits unless the task is about them, and `.riprap/` and
-   `CLAUDE.md` restored before a commit.
+   and no `CLAUDE.md` edits unless the task or the project's instructions ask
+   for them, and `.riprap/` and `CLAUDE.md` restored before a commit.
 
 The base image ships `hatchward-outcome` but does not declare
 `workflow-outcome`: it has no prompt to put a stage in. An image built `FROM`
 the Claude image that changes `CMD` inherits the label, and must re-declare
 `org.hatchward.agent.features` without `workflow-outcome` unless its command
-renders the stage.
+renders the stage. It also inherits riprap, the managed guardrails and
+`agent-claude`'s files handling (steps 4–6) if it keeps `agent-claude`, and the
+managed settings file in any case.
 
 ## Routed repository (`org.hatchward.agent.clone="1"`)
 

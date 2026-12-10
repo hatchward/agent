@@ -13,7 +13,11 @@
 #   block-destructive-outside-cwd, block-unreviewed-merge, lint-secrets
 #
 # When the repository has its own executable copy, the plugin already runs
-# it, so this exits 0 and the hook runs once.
+# it, so this exits 0 and the hook runs once. Which copies the repository has
+# is decided by agent-claude before the agent starts, in
+# HATCHWARD_GUARDRAILS_REPO_OWNED (space-separated names), not here: a script
+# the agent writes during the run must not switch the image's copy off.
+# Unset, the image's copy always runs; running a guardrail twice is harmless.
 #
 # The hook's exit code and stderr reach Claude Code unaltered (exec): a
 # guardrail blocks with exit 2. An unknown name exits 1, which Claude Code
@@ -31,7 +35,8 @@ case "$name" in
 esac
 shift
 
-project="${CLAUDE_PROJECT_DIR:-$(pwd)}"
-[ ! -x "$project/bin/hooks/riprap/claude/$name.sh" ] || exit 0
+case " ${HATCHWARD_GUARDRAILS_REPO_OWNED:-} " in
+  *" $name "*) exit 0 ;;
+esac
 
 exec "$hooks_dir/claude/$name.sh" "$@"

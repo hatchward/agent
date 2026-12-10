@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeFakeBin, runScript } from "./lib/fakes";
@@ -347,4 +348,82 @@ test("exits 2 when there is no manifest or no action socket", async () => {
   expect(noManifest.stderr).toContain(
     `hatchward-outcome: no execution manifest at ${join(f.work, "manifest.json")}`,
   );
+});
+
+test("exits 1 with a retry hint when the socket is there but the request fails", async () => {
+  const f = await fixture({ socket: false });
+  // A listener that drops every connection: curl gets no reply.
+  const server = createServer((connection) => connection.destroy());
+  await new Promise<void>((resolve) => server.listen(f.socket, resolve));
+  cleanups.push(
+    () => new Promise<void>((resolve) => server.close(() => resolve())),
+  );
+  const r = await runScript(script, f.fake, f.env, {
+    args: ["ready_to_merge", "--summary", "S"],
+  });
+  expect(r.code).toBe(1);
+  expect(r.stdout).toBe("");
+  expect(r.stderr).toContain(
+    "hatchward-outcome: could not reach the action socket; the outcome was not reported. Run the same command again.",
+  );
+});
+
+test("exits 2 and sends nothing when the manifest has no assignment or task id", async () => {
+  for (const extra of [{ assignmentId: undefined }, { task: { fields: [] } }]) {
+    const f = await fixture({
+      manifest: JSON.stringify({
+        ...JSON.parse(manifest()),
+        ...extra,
+      }),
+    });
+    const r = await runScript(script, f.fake, f.env, {
+      args: ["ready_to_merge", "--summary", "S"],
+    });
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain(
+      "hatchward-outcome: the manifest has no assignmentId or task.externalTaskId",
+    );
+    expect(f.received).toEqual([]);
+  }
+});
+
+test("never passes user text as a jq argument: inputs past the OS argument limit get exit 2 and the size message", async () => {
+  const f = await fixture();
+  // 49,152 ducks: at the details limit, 196,608 bytes, past Linux's 128 KiB
+  // per-argument cap. 1.1 MB on stdin is past macOS's whole-argv cap too.
+  const big = join(f.work, "ducks.md");
+  await Bun.write(big, "🦆".repeat(49152));
+  const details = await runScript(script, f.fake, f.env, {
+    args: ["ready_to_merge", "--summary", "S", "--details-file", big],
+  });
+  expect(details.code).toBe(2);
+  expect(details.stderr).toContain(
+    "the runner accepts at most 65536. Cut at least",
+  );
+  const summary = await runScript(script, f.fake, f.env, {
+    args: ["ready_to_merge", "--summary", "-"],
+    stdin: "x".repeat(1_100_000),
+  });
+  expect(summary.code).toBe(2);
+  expect(summary.stderr).toContain(
+    "hatchward-outcome: the summary is 1100000 characters; the limit is 4000",
+  );
+  expect(f.received).toHaveLength(0);
+});
+
+test("refuses a pull request URL or outcome name with a trailing newline, which jq's $ would let through", async () => {
+  const f = await fixture();
+  const pr = await runScript(script, f.fake, f.env, {
+    args: ["ready_to_merge", "--summary", "S", "--pr", `${PR}\n`],
+  });
+  expect(pr.code).toBe(2);
+  expect(pr.stderr).toContain(
+    "hatchward-outcome: --pr must be a pull request URL",
+  );
+  const name = await runScript(script, f.fake, f.env, {
+    args: ["ready_to_merge\n", "--summary", "S"],
+  });
+  expect(name.code).toBe(2);
+  expect(name.stderr).toContain("is not an outcome name");
+  expect(f.received).toHaveLength(0);
 });

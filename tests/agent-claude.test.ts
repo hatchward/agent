@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { calls, makeFakeBin, runScript, sequence } from "./lib/fakes";
@@ -348,7 +348,7 @@ test("uses the remote's default branch when no base branch is configured, and na
   expect(answers).toContain("- Branch naming: the repository's own convention");
 });
 
-test("never touches a repository's own answers file, and leaves its exclude alone", async () => {
+test("never touches a repository's own answers file, and excludes only tmp/ beside it", async () => {
   const f = await fixture();
   await gitRepo(f);
   await mkdir(join(f.workspace, ".riprap/instructions"), { recursive: true });
@@ -359,7 +359,7 @@ test("never touches a repository's own answers file, and leaves its exclude alon
   const r = await runScript(script, f.fake, baseEnv(f, { AGENT_PROMPT: "" }));
   expect(r.code).toBe(0);
   expect(await Bun.file(join(f.workspace, ANSWERS)).text()).toBe("# ours\n");
-  expect(await Bun.file(exclude).text()).toBe(before);
+  expect(await Bun.file(exclude).text()).toBe(`${before}/tmp/\n`);
 });
 
 test("writes no answers when the workspace is not a git checkout", async () => {
@@ -380,4 +380,92 @@ test("adds each exclude entry once, whatever the file held before", async () => 
   expect(lines.filter((l) => l === "/tmp/")).toHaveLength(1);
   expect(lines.filter((l) => l === `/${ANSWERS}`)).toHaveLength(1);
   expect(lines[0]).toBe("# mine");
+});
+
+test("rewrites an answers file the image wrote on an earlier run, which may name another task's branch", async () => {
+  const f = await fixture();
+  await gitRepo(f);
+  await mkdir(join(f.workspace, ".riprap/instructions"), { recursive: true });
+  await Bun.write(
+    join(f.workspace, ANSWERS),
+    "# riprap skill answers\n\nWritten by the Hatchward agent image for this run and excluded from git:\n\n- Branch naming: `hatchward/t-00000000` exactly\n",
+  );
+  await Bun.write(join(f.runDir, "manifest.json"), workflowManifest(WORKFLOW));
+  const r = await runScript(script, f.fake, baseEnv(f, { AGENT_PROMPT: "" }));
+  expect(r.code).toBe(0);
+  const answers = await Bun.file(join(f.workspace, ANSWERS)).text();
+  expect(answers).not.toContain("hatchward/t-00000000");
+  expect(answers).toContain("`hatchward/t-4f1c9e2a` exactly");
+});
+
+test("excludes tmp/ even when the repository has its own answers file", async () => {
+  const f = await fixture();
+  await gitRepo(f);
+  await mkdir(join(f.workspace, ".riprap/instructions"), { recursive: true });
+  await Bun.write(join(f.workspace, ANSWERS), "# ours\n");
+  const r = await runScript(script, f.fake, baseEnv(f));
+  expect(r.code).toBe(0);
+  const lines = (
+    await Bun.file(join(f.workspace, ".git/info/exclude")).text()
+  ).split("\n");
+  expect(lines).toContain("/tmp/");
+  expect(lines).not.toContain(`/${ANSWERS}`);
+});
+
+test("writes nothing through a symlinked .riprap", async () => {
+  const f = await fixture();
+  const git = await gitRepo(f);
+  const outside = join(f.work, "outside");
+  await mkdir(outside);
+  await symlink(outside, join(f.workspace, ".riprap"));
+  const r = await runScript(script, f.fake, baseEnv(f));
+  expect(r.code).toBe(0);
+  expect(await readdir(outside)).toEqual([]);
+  expect(git("status", "--porcelain").stdout.toString()).toContain(".riprap");
+});
+
+test("never takes the workflow branch as the base, and keeps a malformed branch out of the answers", async () => {
+  const f = await fixture();
+  const git = await gitRepo(f);
+  git("switch", "-q", "-c", "hatchward/t-4f1c9e2a");
+  await Bun.write(join(f.runDir, "manifest.json"), workflowManifest(WORKFLOW));
+  const r = await runScript(script, f.fake, baseEnv(f, { AGENT_PROMPT: "" }));
+  expect(r.code).toBe(0);
+  const answers = await Bun.file(join(f.workspace, ANSWERS)).text();
+  expect(answers).toContain("- Base branch: `main`");
+  expect(answers).toContain("- Where plans land: in the task — the prompt's");
+
+  const g = await fixture();
+  await gitRepo(g);
+  await Bun.write(
+    join(g.runDir, "manifest.json"),
+    workflowManifest({ ...WORKFLOW, branch: "x;$(id)" }),
+  );
+  const bad = await runScript(script, g.fake, baseEnv(g, { AGENT_PROMPT: "" }));
+  expect(bad.code).toBe(0);
+  const badAnswers = await Bun.file(join(g.workspace, ANSWERS)).text();
+  expect(badAnswers).not.toContain("x;");
+  expect(badAnswers).toContain("- Where plans land: in the task itself");
+});
+
+test("tells claude, once at start, which guardrails the repository owns", async () => {
+  const f = await fixture();
+  const own = join(f.workspace, "bin/hooks/riprap/claude");
+  await mkdir(own, { recursive: true });
+  for (const name of ["lint-secrets", "block-unreviewed-merge"]) {
+    await Bun.write(join(own, `${name}.sh`), "#!/bin/sh\n");
+    await chmod(join(own, `${name}.sh`), 0o755);
+  }
+  // Not executable: not the repository's guardrail.
+  await Bun.write(join(own, "block-destructive-outside-cwd.sh"), "#!/bin/sh\n");
+  const r = await runScript(script, f.fake, baseEnv(f));
+  expect(r.code).toBe(0);
+  const [call] = await calls(f.fake, "claude");
+  expect(call?.env.HATCHWARD_GUARDRAILS_REPO_OWNED).toBe(
+    "block-unreviewed-merge lint-secrets",
+  );
+  const g = await fixture();
+  await runScript(script, g.fake, baseEnv(g));
+  const [none] = await calls(g.fake, "claude");
+  expect(none?.env.HATCHWARD_GUARDRAILS_REPO_OWNED).toBe("");
 });

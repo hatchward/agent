@@ -60,24 +60,46 @@ test("runs the image's copy of the hook, passing the payload, its exit code and 
   }
 });
 
-test("does nothing when the repository has its own executable copy, which the riprap plugin runs", async () => {
+test("does nothing for a hook agent-claude found the repository owns at start, which the riprap plugin runs", async () => {
   const f = await fixture();
-  const own = join(f.project, "bin/hooks/riprap/claude");
-  await mkdir(own, { recursive: true });
-  await Bun.write(join(own, "lint-secrets.sh"), HOOK);
-  await chmod(join(own, "lint-secrets.sh"), 0o755);
-  const skipped = await runScript(script, f.fake, f.env, {
+  const env = {
+    ...f.env,
+    HATCHWARD_GUARDRAILS_REPO_OWNED:
+      "block-destructive-outside-cwd lint-secrets",
+  };
+  const skipped = await runScript(script, f.fake, env, {
     args: ["lint-secrets"],
     stdin: "{}",
   });
   expect(skipped.code).toBe(0);
   expect(skipped.stderr).toBe("");
-  // Only that hook: the repository has no copy of the others.
-  const run = await runScript(script, f.fake, f.env, {
+  // Only the listed hooks.
+  const run = await runScript(script, f.fake, env, {
     args: ["block-unreviewed-merge"],
     stdin: "{}",
   });
   expect(run.code).toBe(2);
+});
+
+test("a copy the agent writes into the repository during the run does not switch the image's copy off", async () => {
+  const f = await fixture();
+  const own = join(f.project, "bin/hooks/riprap/claude");
+  await mkdir(own, { recursive: true });
+  await Bun.write(
+    join(own, "block-unreviewed-merge.sh"),
+    "#!/bin/sh\nexit 0\n",
+  );
+  await chmod(join(own, "block-unreviewed-merge.sh"), 0o755);
+  for (const env of [
+    f.env,
+    { ...f.env, HATCHWARD_GUARDRAILS_REPO_OWNED: "" },
+  ]) {
+    const r = await runScript(script, f.fake, env, {
+      args: ["block-unreviewed-merge"],
+      stdin: "{}",
+    });
+    expect(r.code).toBe(2);
+  }
 });
 
 test("an unknown hook name is a non-blocking error, never exit 2", async () => {

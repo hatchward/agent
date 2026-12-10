@@ -77,7 +77,7 @@ process itself. `--init` is unnecessary; `tini` is the image's entrypoint.
 
 | Variable | Layer | Meaning |
 |---|---|---|
-| `AGENT_REPO` | base | `owner/name` (GitHub) or an `https://` URL. Set: **self-clone mode** — an empty `/workspace` is cloned, then force-synced to the branch tip on every boot. Unset: **provided-workspace mode** — `/workspace` is used as found and never touched. |
+| `AGENT_REPO` | base | `owner/name` (GitHub) or an `https://` URL. Set: **self-clone mode** — an empty `/workspace` is cloned, then force-synced to the branch tip on every boot. Unset: **provided-workspace mode** — the entrypoint uses `/workspace` as found and never touches it. (The Claude layer's `agent-claude` writes riprap's answers file there, git-excluded, when the repository has none, and adds `/tmp/` to `.git/info/exclude`: see [docs/portable-runtime.md](docs/portable-runtime.md#workflow-stages-workflow-outcome).) |
 | `AGENT_BASE_BRANCH` | base | Branch to sync in self-clone mode; default is the remote's default branch. |
 | `AGENT_CLONE_ARGS` | base | Extra `git clone` arguments, e.g. `--filter=blob:none`. |
 | `AGENT_WORKDIR` | base | Relative path under `/workspace` to start in; also becomes `CLAUDE_PROJECT_DIR`. |

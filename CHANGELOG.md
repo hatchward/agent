@@ -15,16 +15,23 @@ All notable changes to the agent images are documented here. Format follows
   When the manifest carries `workflow`, `agent-claude`'s prompt gains
   `## Your stage` (with the role's text), `## Earlier stages` (earlier outcomes,
   quoted as data) and `## How to finish`. Contract stays 3.
-- The Claude image installs riprap 0.14.1 as a user-scope Claude Code plugin from
-  a local marketplace, so nothing is fetched at run time, and runs three of its
-  guardrails (`block-destructive-outside-cwd`, `block-unreviewed-merge`,
-  `lint-secrets`) from managed settings unless the repository has its own copy.
 
 ### Changed
+- Every Claude run now has riprap 0.14.1, installed as a user-scope Claude Code
+  plugin from a local marketplace (nothing is fetched at run time): its
+  session-start router and its skills are active whether or not the run works
+  a workflow stage.
+- Every Claude run now runs three of riprap's guardrails
+  (`block-destructive-outside-cwd`, `block-unreviewed-merge`, `lint-secrets`)
+  from managed settings, which a project can't override, unless the repository
+  has its own copy of one. They can refuse what earlier runs allowed: a
+  `gh pr merge` they can't verify, reading `.env`, or `rm -rf` outside the
+  working directory. Images built `FROM` the Claude image inherit them.
 - Every Claude run's prompt ends with a `## Files to leave alone` section, and
-  `agent-claude` writes riprap's answers file, git-excluded with `tmp/`, when
-  the repository has none, so riprap's files and `CLAUDE.md` edits stay out of
-  the run's commits.
+  `agent-claude` adds `/tmp/` to `.git/info/exclude` (a repository's own
+  top-level `tmp/` is left out of the run's commits) and writes riprap's
+  answers file, git-excluded, when the repository has none, so riprap's files
+  and `CLAUDE.md` edits stay out of the run's commits.
 
 ## [0.9.0]
 

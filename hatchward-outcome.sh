@@ -64,79 +64,89 @@ while [ "$#" -gt 0 ]; do
 done
 [ -n "$name" ] || usage "name the outcome"
 [ "$summary_set" = 1 ] || usage "--summary is required"
+
+# User data never goes on jq's command line: Linux caps one argument at 128 KiB,
+# and valid details can be larger than that once encoded. It goes through files.
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
 if [ "$summary" = "-" ]; then
-  summary="$(cat)"
+  cat > "$work/summary"
+else
+  printf '%s' "$summary" > "$work/summary"
 fi
 
 [ -s "$manifest" ] || fatal "no execution manifest at $manifest"
 jq -e '.workflow | objects' "$manifest" >/dev/null 2>&1 ||
   fatal "this run works no workflow stage; there is no outcome to report"
 
+# jq's `$` also matches before a final newline, so a newline is refused first.
+case "$name" in *$'\n'*) fatal "\"$name\" is not an outcome name" ;; esac
 jq -en --arg n "$name" --arg p "$NAME_PATTERN" '$n | test($p)' >/dev/null ||
   fatal "\"$name\" is not an outcome name"
-if ! jq -e --arg n "$name" 'any(.workflow.outcomes[]; .name == $n)' "$manifest" >/dev/null; then
-  fatal "$name is not one of this stage's outcomes: $(jq -r '[.workflow.outcomes[].name] | join(", ")' "$manifest")"
+if ! jq -e --arg n "$name" 'any(.workflow.outcomes[]?; .name == $n)' "$manifest" >/dev/null; then
+  fatal "$name is not one of this stage's outcomes: $(jq -r '[.workflow.outcomes[]?.name] | join(", ")' "$manifest")"
 fi
 
-# jq counts Unicode code points, as the contract's limits do.
-summary="$(jq -rn --arg s "$summary" '$s | gsub("^\\s+|\\s+$"; "")')"
-length="$(jq -rn --arg s "$summary" '$s | length')"
+# jq counts Unicode code points, as the contract's limits do. --rawfile, not
+# -R: jq -R reads in 8 KiB chunks and replaces a multibyte character split
+# across two chunks with U+FFFD, corrupting the text.
+jq -n --rawfile s "$work/summary" '$s | gsub("^\\s+|\\s+$"; "")' > "$work/summary.json"
+length="$(jq -r 'length' "$work/summary.json")"
 [ "$length" -gt 0 ] || fatal "the summary is empty"
 [ "$length" -le "$MAX_SUMMARY" ] ||
   fatal "the summary is $length characters; the limit is $MAX_SUMMARY"
 
 if [ -n "$pr" ]; then
-  jq -en --arg u "$pr" --arg p "$PR_PATTERN" '$u | test($p)' >/dev/null ||
-    fatal "--pr must be a pull request URL, https://github.com/<owner>/<repo>/pull/<number>"
+  pr_error="--pr must be a pull request URL, https://github.com/<owner>/<repo>/pull/<number>"
+  case "$pr" in *$'\n'*) fatal "$pr_error" ;; esac
+  jq -en --arg u "$pr" --arg p "$PR_PATTERN" '$u | test($p)' >/dev/null || fatal "$pr_error"
 fi
 
-details_json="null"
+details_args=(--argjson d null)
 if [ "$details_set" = 1 ]; then
   [ -f "$details_file" ] && [ -r "$details_file" ] ||
     fatal "cannot read the details file $details_file"
-  # --rawfile, not -R: jq -R reads in 8 KiB chunks and replaces a multibyte
-  # character split across two chunks with U+FFFD, corrupting the details.
-  details_json="$(jq -n --rawfile d "$details_file" '$d')"
-  length="$(jq -rn --argjson d "$details_json" '$d | length')"
+  length="$(jq -n --rawfile d "$details_file" '$d | length')"
   [ "$length" -le "$MAX_DETAILS" ] ||
     fatal "the details are $length characters; the limit is $MAX_DETAILS"
+  details_args=(--rawfile d "$details_file")
 fi
 
 operation_id="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr '[:upper:]' '[:lower:]')"
-request="$(jq -c \
-  --arg op "$operation_id" --arg n "$name" --arg s "$summary" --arg pr "$pr" \
-  --argjson d "$details_json" '{
+# -j: no trailing newline, so the file is the body exactly as sent.
+jq -j -c \
+  --arg op "$operation_id" --arg n "$name" --arg pr "$pr" \
+  --slurpfile s "$work/summary.json" "${details_args[@]}" '{
   contractVersion: "1",
   operationId: $op,
   assignmentId: .assignmentId,
   externalTaskId: .task.externalTaskId,
   action: "outcome",
-  input: ({ outcome: $n, summary: $s }
+  input: ({ outcome: $n, summary: $s[0] }
     + (if $pr == "" then {} else { pullRequestUrl: $pr } end)
     + (if $d == null then {} else { details: $d } end))
-}' "$manifest")"
-jq -e '(.assignmentId | strings) and (.externalTaskId | strings)' <<<"$request" >/dev/null ||
+}' "$manifest" > "$work/request"
+jq -e '(.assignmentId | strings) and (.externalTaskId | strings)' "$work/request" >/dev/null ||
   fatal "the manifest has no assignmentId or task.externalTaskId"
 
-# The body is sent exactly as encoded here, with no trailing newline, so this
-# is the size the runner measures.
-size="$(printf '%s' "$request" | wc -c | tr -d ' ')"
+# This is the size the runner measures.
+size="$(wc -c < "$work/request" | tr -d ' ')"
 if [ "$size" -gt "$MAX_REQUEST" ]; then
   fatal "the encoded request is $size bytes; the runner accepts at most $MAX_REQUEST. Cut at least $((size - MAX_REQUEST)) bytes from the details or the summary and run it again. Nothing was sent."
 fi
 
 if [ "${HATCHWARD_OUTCOME_DRY_RUN:-0}" = "1" ]; then
-  printf '%s\n' "$request"
+  cat "$work/request"
+  printf '\n'
   exit 0
 fi
 
 [ -S "$socket" ] || fatal "no action socket at $socket"
 
-body="$(mktemp)"
-trap 'rm -f "$body"' EXIT
-status="$(printf '%s' "$request" | curl -sS --unix-socket "$socket" --max-time 30 \
+body="$work/reply"
+status="$(curl -sS --unix-socket "$socket" --max-time 30 \
   -o "$body" -w '%{http_code}' \
-  -H 'Content-Type: application/json' --data-binary @- \
+  -H 'Content-Type: application/json' --data-binary @"$work/request" \
   http://actions/v1/actions)" || {
   echo "hatchward-outcome: could not reach the action socket; the outcome was not reported. Run the same command again." >&2
   exit 1
