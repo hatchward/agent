@@ -123,12 +123,13 @@ class RealSessionTests(unittest.TestCase):
             other = subprocess.Popen(['sleep', '300'], start_new_session=True)
             try:
                 time.sleep(0.2)
-                (run / 'agent.sid').write_text(f'{os.getsid(leader.pid)}\n')
+                sid = os.getsid(leader.pid)
+                (run / 'agent.sid').write_text(f'{sid}\n')
                 with mock.patch.object(module, 'RUN', run):
                     self.assertEqual(module.stop(), 0)
                 self.assertIsNotNone(leader.wait(timeout=5))
                 self.assertIsNone(other.poll())
-                self.assertEqual(module.session_members(os.getsid(leader.pid)), [])
+                self.assertEqual(module.session_members(sid), [])
             finally:
                 other.kill()
                 other.wait()

@@ -1005,8 +1005,7 @@ cat > /usr/local/bin/gh <<"EOF"
 echo "gh $*" >> /tmp/gh.log
 printf "{\"html_url\":\"https://github.com/acme/shop/pull/13\"}"
 EOF
-mkdir -p /home/agent/.local/bin
-cat > /home/agent/.local/bin/claude <<"EOF"
+cat > /tmp/fake-claude <<"EOF"
 #!/bin/sh
 echo "claude-argv=$*"
 cd "$HATCHWARD_LEARN_CODE_DIR"
@@ -1014,9 +1013,10 @@ printf "fix\n" > fix.txt; printf "rules\n" > CLAUDE.md
 printf "Fixed it.\n" > "$HATCHWARD_LEARN_PR_BODY"
 printf "Run the linter first.\n" >> "$HATCHWARD_LESSONS_FILE"
 EOF
-chmod 755 /usr/local/bin/gh /home/agent/.local/bin/claude
-mkdir -p /home/agent/.claude/projects/-workspace && touch /home/agent/.claude/projects/-workspace/run.jsonl
-chown -R 1000:1000 /home/agent/.local /home/agent/.claude
+chmod 755 /usr/local/bin/gh /tmp/fake-claude
+# Root here has no CAP_DAC_OVERRIDE, so the agent user writes its own home.
+setpriv --reuid=1000 --regid=1000 --clear-groups sh -c "mkdir -p /home/agent/.local/bin /home/agent/.claude/projects/-workspace &&
+  ln -sf /tmp/fake-claude /home/agent/.local/bin/claude && touch /home/agent/.claude/projects/-workspace/run.jsonl"
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.file:///srv/github/.insteadOf GIT_CONFIG_VALUE_0=https://github.com/
 printf "Look back at this run.\n" | hatchward-learn --stage Build --outcome done --project Shop \
   --repo acme/shop --base main --learn-branch hatchward/learn/t-4f1c9e2a-10000000 --pr-title "Learn from Build" \
