@@ -75,18 +75,20 @@ class OutputFormatKeyTests(unittest.TestCase):
 
 
 class FeatureLabelTests(unittest.TestCase):
-    """The Claude layer declares stream-output and questions on top of the base image's features."""
+    """The Claude layer declares stream-output, questions and workflow-outcome on top of the base image's features."""
 
     @staticmethod
     def features(path):
         text = (MODULE.parents[1] / path).read_text()
         return re.search(r'org\.hatchward\.agent\.features="([^"]*)"', text).group(1).split(',')
 
-    def test_claude_layer_adds_stream_output_and_questions_to_the_base_features(self):
+    def test_claude_layer_adds_its_features_to_the_base_features(self):
         base = self.features('Dockerfile')
         self.assertNotIn('stream-output', base)
         self.assertNotIn('questions', base)
-        self.assertEqual(self.features('claude/Dockerfile'), [*base, 'stream-output', 'questions'])
+        self.assertNotIn('workflow-outcome', base)
+        self.assertEqual(self.features('claude/Dockerfile'),
+                         [*base, 'stream-output', 'questions', 'workflow-outcome'])
 
 
 class RepositoryKeyTests(unittest.TestCase):

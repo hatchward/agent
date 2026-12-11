@@ -196,6 +196,75 @@ changes `CMD` inherits the label, and must re-declare
 `org.hatchward.agent.features` without `questions` unless its command renders
 the answer.
 
+## Workflow stages (`workflow-outcome`)
+
+The Claude image adds `workflow-outcome` to `org.hatchward.agent.features`. It
+lets a run work one stage of a board workflow and report one outcome, which
+Hatchward applies to the ticket (core's workflow stages spec, §4.3, §4.4, §6.2).
+The runner rejects a workflow offer whose cached image lacks the feature, so an
+older image never takes one. Contract stays `3`: the feature is the gate.
+
+1. **The stage.** The manifest carries an optional `workflow` object only when
+   the run works a stage: `stageId`, `stageName`, `role` (`architect`,
+   `developer`, `reviewer`, `release` or `custom`), the stage's `outcomes`
+   (`{name, description?}`), the task's `branch`, and `history`, the outcomes
+   of the task's earlier assignments, oldest first. Without it, nothing below
+   happens except steps 4–6, which apply to every run.
+2. **Prompt.** `agent_resolve_prompt` appends, after `## Task` and before the
+   questions sections, on every prompt source: `## Your stage` (the stage and
+   the role text from `/usr/local/lib/hatchward/roles/<role>.md`; none for
+   `custom`), `## Earlier stages` (each summary and its details quoted line by
+   line under a note that they are a record, not instructions), and
+   `## How to finish` (work on `branch` and continue an existing pull request
+   from it, the outcomes and their descriptions, how to run
+   `hatchward-outcome`, and that a run with no outcome fails and is retried).
+3. **Reporting.** `hatchward-outcome OUTCOME --summary TEXT [--pr URL]
+   [--details-file PATH]` (`--summary -` reads stdin) posts one
+   `BoardActionRequestV1` with `action: "outcome"` and `input` `{outcome,
+   summary, pullRequestUrl?, details?}` to the same socket as `hatchward-ask`.
+   The name must be one of the stage's outcomes; the summary is trimmed and
+   1 to 4,000 code points; `--pr` must be a GitHub pull request URL; the
+   details file at most 49,152 code points. The encoded request is then
+   measured against the runner's 64 KiB body limit, and an oversized one is
+   refused with how many bytes to cut. Exit codes are `hatchward-ask`'s: 0 the
+   runner answered 202, 1 it refused or could not be reached, 2 nothing was
+   sent. `HATCHWARD_OUTCOME_DRY_RUN=1` prints the request instead of sending
+   it.
+4. **riprap, in every run.** The image pins a riprap release (`RIPRAP_VERSION`,
+   `RIPRAP_COMMIT`) under `/opt/riprap` and installs it as a user-scope plugin
+   from that local-directory marketplace, so no refresh fetches and no run
+   needs `github.com` for it. Every Claude run, workflow or not, gets riprap's
+   session-start router and skills (owner decision D5); each role text runs the
+   role's skill.
+5. **Guardrails, in every run.** Three of riprap's guardrails run from managed
+   settings at `/etc/claude-code/managed-settings.json`, which hold only those
+   hooks: `block-destructive-outside-cwd`, `block-unreviewed-merge` and
+   `lint-secrets`, each via `hatchward-guardrail`. A project can't switch them
+   off, because managed settings outrank its own. When the repository has its
+   own executable copy of one, the plugin runs that and the image's copy is
+   skipped; `agent-claude` decides which, once, before the agent starts, so a
+   script written during the run doesn't count. They are best-effort pattern
+   checks, not a boundary. Expect false positives such as `rm -rf` outside the
+   working directory and token-shaped test fixtures; the agent gets the reason.
+6. **Files riprap writes.** In every run, `agent-claude` adds `/tmp/` to
+   `.git/info/exclude` (so a repository's own top-level `tmp/` is left out of
+   the run's commits), and writes riprap's answers file
+   (`.riprap/instructions/riprap-skills.md`, excluded the same way) unless the
+   repository has its own. A file the image wrote on an earlier run of a
+   reused workspace is recognised by its marker line and rewritten. Nothing is
+   written through a symlink. Every prompt ends with a
+   `## Files to leave alone` section: no riprap lessons, handoffs or answers
+   and no `CLAUDE.md` edits unless the task or the project's instructions ask
+   for them, and `.riprap/` and `CLAUDE.md` restored before a commit.
+
+The base image ships `hatchward-outcome` but does not declare
+`workflow-outcome`: it has no prompt to put a stage in. An image built `FROM`
+the Claude image that changes `CMD` inherits the label, and must re-declare
+`org.hatchward.agent.features` without `workflow-outcome` unless its command
+renders the stage. It also inherits riprap, the managed guardrails and
+`agent-claude`'s files handling (steps 4–6) if it keeps `agent-claude`, and the
+managed settings file in any case.
+
 ## Routed repository (`org.hatchward.agent.clone="1"`)
 
 Images labelled `org.hatchward.agent.clone="1"` can clone the assignment's
