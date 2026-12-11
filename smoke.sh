@@ -90,10 +90,12 @@ pass "runs as agent with no capabilities, no sudo, no_new_privs"
 
 # The portable runtime's fuse2fs is the source-built one: trixie's 1.47.2
 # ignores O_TRUNC (docker_runtime.py exercises the bug itself).
+# -V also prints libfuse's fusermount3 line, and the two lines' order varies
+# between runs: match the fuse2fs line wherever it is.
 out="$(docker run --rm --entrypoint fuse2fs "$base" -V 2>&1)"
-out="${out%%$'\n'*}"
-case "$out" in "fuse2fs 1.47.4 "*) ;; *) fail "unexpected fuse2fs: $out" ;; esac
-pass "portable runtime ships $out"
+version="$(printf '%s\n' "$out" | grep -m1 '^fuse2fs ' || true)"
+case "$version" in "fuse2fs 1.47.4 "*) ;; *) fail "unexpected fuse2fs: $(printf '%s' "$out" | tr '\n' ' ')" ;; esac
+pass "portable runtime ships $version"
 
 # 2. Self-clone of a public repository through the firewall.
 out="$(docker run --rm "${CAPS[@]}" -e AGENT_REPO=octocat/Hello-World "$base" \
