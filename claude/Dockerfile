@@ -64,6 +64,7 @@ USER root
 
 COPY --chmod=644 claude/allow-domains.d/claude /etc/hatchward/allow-domains.d/claude
 COPY --chmod=755 claude/agent-claude.sh /usr/local/bin/agent-claude
+COPY --chmod=755 claude/agent-learn.sh /usr/local/bin/agent-learn
 COPY claude/roles/ /usr/local/lib/hatchward/roles/
 RUN chmod 0755 /usr/local/lib/hatchward/roles && chmod 0644 /usr/local/lib/hatchward/roles/*.md
 COPY --chmod=755 claude/hatchward-guardrail.sh /usr/local/bin/hatchward-guardrail
@@ -93,10 +94,15 @@ COPY --chmod=644 claude/managed-settings.json /etc/claude-code/managed-settings.
 # and riprap runs the role. The runner rejects a workflow offer whose cached
 # image lacks it.
 #
+# workflow-learn (core's workflow stages spec §6.3): the base image's
+# hatchward-learn runs this layer's agent-learn for a stage's learn step, and
+# hatchward-run puts the vault's lessons in the prompt. The base image ships
+# hatchward-learn but has no learn agent, so only this layer declares it.
+#
 # LABEL replaces the base's list: keep it the base's features plus
-# stream-output, questions and workflow-outcome
+# stream-output, questions, workflow-outcome and workflow-learn
 # (runtime/tests/test_configure.py checks). An image built FROM this one with
 # another CMD inherits the label and must re-declare it.
-LABEL org.hatchward.agent.features="declared-env,endpoints,ssh-client,stream-output,questions,workflow-outcome"
+LABEL org.hatchward.agent.features="declared-env,endpoints,ssh-client,stream-output,questions,workflow-outcome,workflow-learn"
 
 CMD ["agent-claude"]

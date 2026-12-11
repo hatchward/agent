@@ -831,7 +831,7 @@ pass "firewall refresher: root-owned, unkillable by the agent, allowlist intact"
 # socket, with the manifest's IDs, from the agent user, in the runner's launch
 # shape (--network none, the manifest on stdin).
 labels="$(docker image inspect "$claude" --format '{{index .Config.Labels "org.hatchward.agent.features"}}')"
-[ "$labels" = "declared-env,endpoints,ssh-client,stream-output,questions,workflow-outcome" ] ||
+[ "$labels" = "declared-env,endpoints,ssh-client,stream-output,questions,workflow-outcome,workflow-learn" ] ||
   fail "claude features label: $labels"
 labels="$(docker image inspect "$base" --format '{{index .Config.Labels "org.hatchward.agent.features"}}')"
 case ",$labels," in *,questions,*) fail "the base image declares questions: $labels";; esac

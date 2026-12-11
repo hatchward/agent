@@ -75,7 +75,7 @@ class OutputFormatKeyTests(unittest.TestCase):
 
 
 class FeatureLabelTests(unittest.TestCase):
-    """The Claude layer declares stream-output, questions and workflow-outcome on top of the base image's features."""
+    """The Claude layer declares stream-output, questions, workflow-outcome and workflow-learn on top of the base image's features."""
 
     @staticmethod
     def features(path):
@@ -87,8 +87,9 @@ class FeatureLabelTests(unittest.TestCase):
         self.assertNotIn('stream-output', base)
         self.assertNotIn('questions', base)
         self.assertNotIn('workflow-outcome', base)
+        self.assertNotIn('workflow-learn', base)
         self.assertEqual(self.features('claude/Dockerfile'),
-                         [*base, 'stream-output', 'questions', 'workflow-outcome'])
+                         [*base, 'stream-output', 'questions', 'workflow-outcome', 'workflow-learn'])
 
 
 class RepositoryKeyTests(unittest.TestCase):
