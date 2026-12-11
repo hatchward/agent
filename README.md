@@ -12,7 +12,7 @@ workspace is either cloned fresh or used exactly as provided.
 | Image | Source | Adds |
 |---|---|---|
 | `ghcr.io/hatchward/agent:base` | `Dockerfile` | Debian trixie, git + git-lfs, gh, jq, tini, the egress firewall, a uid-1000 `agent` user, mise |
-| `ghcr.io/hatchward/agent:claude` | `claude/Dockerfile` | Claude Code CLI (pinned), riprap (pinned, as a plugin, with three managed guardrail hooks), the workflow role texts, and the `agent-claude` CMD |
+| `ghcr.io/hatchward/agent:claude` | `claude/Dockerfile` | Claude Code CLI (pinned), riprap (pinned, as a plugin, with three managed guardrail hooks), the workflow role texts, the `agent-claude` CMD, and `agent-learn` for the [learn step](docs/portable-runtime.md#learn-step-workflow-learn) |
 
 Versions will be release tags: `:base-vX.Y.Z` and `:claude-vX.Y.Z` immutable, `:base`
 and `:claude` moving; project configuration must pin a versioned tag. **Nothing publishes

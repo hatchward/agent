@@ -265,6 +265,85 @@ renders the stage. It also inherits riprap, the managed guardrails and
 `agent-claude`'s files handling (steps 4–6) if it keeps `agent-claude`, and the
 managed settings file in any case.
 
+## Learn step (`workflow-learn`)
+
+The Claude image adds `workflow-learn` to `org.hatchward.agent.features`. It
+lets a workflow stage look back at a run and write down what the next run of
+that stage should know (core's workflow stages spec, §6.3). The runner offers
+a learn step only to an image that declares the feature.
+
+1. **Lessons in the prompt, every workflow run.** When the manifest names the
+   project's docs vault, `hatchward-run` fetches the stage's lessons file from
+   it before the agent starts, within 30 s, and keeps at most 32 KiB without
+   its front matter. The prompt carries it as `## Lessons from earlier runs`,
+   right after the prompt and before `## Task`. A vault that is unreachable, a
+   missing or empty file, or a timeout leaves the section out and the run goes
+   ahead; the log says which.
+2. **The agent in its own session.** `hatchward-run` starts the agent in a new
+   session and writes its id to `/run/hatchward/agent.sid`. After the run, the
+   runner calls `hatchward-stop`, which kills every process of that session
+   as the agent user and waits up to 10 s. Exit 0: none is left. Exit 1: the
+   session id is unusable, or a process outlived the wait.
+3. **The learn step.** The runner then runs `hatchward-learn` once, bounded at
+   600 s, with the rendered learn prompt on stdin:
+
+   ```text
+   hatchward-learn --stage NAME --outcome NAME|failed [--project NAME]
+     [--repo OWNER/NAME --base BRANCH --learn-branch hatchward/learn/t-HEX8-HEX8
+      --pr-title TITLE --ticket-url URL --run-url URL [--run-pr-url URL]]
+     [--docs-repo OWNER/NAME --docs-branch BRANCH --docs-file PATH]
+   ```
+
+   The code arguments come all together or not at all, and so do the docs
+   arguments. Exit 0: finished, and `/run/hatchward/learn/result.json` says
+   what happened. Exit 1: failed, including a malformed argument list. Exit 2:
+   the image has no learn agent (`/usr/local/bin/agent-learn`).
+4. **Two fresh checkouts.** The base branch is fetched into a new repository at
+   `/tmp/hatchward-learn/code`, never a worktree of `/workspace`, so the run's
+   own changes and hooks stay out of it. The vault's `hatchward/lessons` branch
+   (or the docs branch, before that exists) goes to `/tmp/hatchward-learn/docs`.
+5. **The learn agent.** `agent-learn` runs from `/workspace` with the run's
+   environment plus `HATCHWARD_LESSONS_FILE`, `HATCHWARD_LEARN_PR_BODY`,
+   `HATCHWARD_LEARN_CODE_DIR` and `HATCHWARD_LEARN_DOCS_DIR`. Its prompt is the
+   learn prompt and the fixed `## Where to write` section. The Claude image's
+   `agent-learn` resumes the run's own Claude session with `--continue`, or
+   starts a fresh one when there is none, and may edit both checkouts. It is
+   ended with SIGTERM, then SIGKILL 10 s later, at 480 s, so the wrapper keeps
+   the rest of the bound for its commits and pushes. What it wrote by then
+   still lands.
+6. **The code.** Whatever the agent changed or committed becomes one commit on
+   the base, `Learn from <stage> (Hatchward)` with a `Hatchward-Learn:
+   <assignmentId>` trailer. `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`,
+   `.mcp.json`, `.claude/`, `.riprap/` and `.github/workflows/` are left out at
+   any depth, and so are symlinks that point outside the checkout; the pull
+   request lists them. The commit is pushed without force to the
+   `--learn-branch` and opened as a pull request of its own through the
+   proxy, never onto the run's. Its body starts with a fixed header and the
+   ticket, run and run pull request links, then the agent's
+   `$HATCHWARD_LEARN_PR_BODY` (at most 8 KiB).
+7. **The lessons.** Only the lessons file is committed, as a regular file with
+   its `project` and `stage` front matter rewritten, and pushed without force
+   to `hatchward/lessons` for a person to merge. A push that the branch moved
+   under is `push_failed`, not retried.
+8. **The result.** `result.json` (at most 4 KiB) holds `code.state`
+   (`pr_opened`, `unchanged`, `fetch_failed`, `push_failed`, `pr_failed` or
+   `skipped`, with `pullRequestUrl`, `branch` and `droppedPaths` where they
+   apply) and `docs.state` (`pushed`, `unchanged`, `unreachable`,
+   `push_failed` or `skipped`, with `reason`: `auth`, `not_found`, `network`
+   or `rejected`). The two are independent. The file is advisory: the agent
+   runs as the same user and could rewrite it.
+
+`hatchward-learn` runs as the agent user, so its checks are controls against
+mistakes and against what the agent leaves behind, not a boundary. Its own
+`git` and `gh` come from the system path, with configuration the step writes,
+and each checkout's `.git/config` is put back before they run, so no hook,
+alias, filter or `fsmonitor` the agent set runs in the wrapper.
+
+The base image ships `hatchward-stop`, `hatchward-learn` and the lessons fetch,
+but no learn agent, so it doesn't declare `workflow-learn`. An image built
+`FROM` the Claude image that removes or replaces `agent-learn` must re-declare
+the label to match.
+
 ## Routed repository (`org.hatchward.agent.clone="1"`)
 
 Images labelled `org.hatchward.agent.clone="1"` can clone the assignment's

@@ -34,7 +34,9 @@ async function fixture() {
   }
   await Bun.write(
     join(runDir, "manifest.json"),
-    JSON.stringify({ agent: { prompt: "Run prompt", model: "claude-opus-4-1" } }),
+    JSON.stringify({
+      agent: { prompt: "Run prompt", model: "claude-opus-4-1" },
+    }),
   );
   const key = join(work, "anthropic_api_key");
   await Bun.write(key, "sk-sentinel\n");
