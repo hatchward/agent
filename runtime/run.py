@@ -44,6 +44,24 @@ def clone_repository(config, env):
             raise clone_failure(repo, result.stderr, result.returncode, config['proxyUrl'])
 
 
+def start_session():
+    """Put the agent in a session of its own and record its id (workflow stages spec §6.3).
+
+    hatchward-stop kills that session before the learn step. setsid() fails for a
+    process group leader; then a child takes the session, and this process only
+    waits for it and passes its status on.
+    """
+    try:
+        os.setsid()
+    except PermissionError:
+        child = os.fork()
+        if child:
+            _, status = os.waitpid(child, 0)
+            os._exit(os.waitstatus_to_exitcode(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status))
+        os.setsid()
+    (RUN / 'workload/agent.sid').write_text(f'{os.getsid(0)}\n')
+
+
 def main():
     if len(sys.argv) < 2:
         raise ValueError('image command is missing')
@@ -80,6 +98,7 @@ def main():
     fd = os.open('/dev/null', os.O_RDONLY)
     os.dup2(fd, 0)
     os.close(fd)
+    start_session()
     os.execvpe(sys.argv[1], sys.argv[1:], env)
 
 

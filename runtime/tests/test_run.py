@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -148,6 +149,7 @@ class MainTests(unittest.TestCase):
             with mock.patch.object(module, 'RUN', run), mock.patch.object(module.subprocess, 'run', record), \
                     mock.patch.object(module.os, 'execvpe', execvpe), mock.patch.object(module.os, 'chdir'), \
                     mock.patch.object(module.os, 'dup2'), mock.patch.object(module.sys, 'stdin', stdin), \
+                    mock.patch.object(module, 'start_session', lambda: calls.append('session')), \
                     mock.patch.object(module.sys, 'argv', ['run.py', 'agent-cmd', '--flag']), \
                     self.assertRaises(SystemExit):
                 module.main()
@@ -155,7 +157,8 @@ class MainTests(unittest.TestCase):
 
     def test_without_repository_only_git_config_runs(self):
         calls = self.run_main({'GH_TOKEN': 'hatchward-proxy-managed'})
-        self.assertEqual([c[:3] for c in calls[:-1]], [['git', 'config', '--global']] * 4)
+        self.assertEqual([c[:3] for c in calls[:-2]], [['git', 'config', '--global']] * 4)
+        self.assertEqual(calls[-2], 'session')
         self.assertEqual(calls[-1][:2], ('exec', ['agent-cmd', '--flag']))
 
     def test_with_repository_clones_after_git_config_and_before_exec(self):
@@ -165,8 +168,9 @@ class MainTests(unittest.TestCase):
         self.assertEqual(calls[4], ['git', 'clone', '-q', '--branch', 'develop', '--',
                                     'https://github.com/o/r.git', '/workspace'])
         self.assertEqual(calls[5], ['git', '-C', '/workspace', 'submodule', '-q', 'update', '--init', '--recursive'])
-        self.assertEqual(calls[6][0], 'exec')
-        exec_env = calls[6][2]
+        self.assertEqual(calls[6], 'session')
+        self.assertEqual(calls[7][0], 'exec')
+        exec_env = calls[7][2]
         self.assertEqual(exec_env['GH_TOKEN'], 'hatchward-proxy-managed')
         self.assertEqual(exec_env['HTTPS_PROXY'], PROXY)
         self.assertNotIn('GIT_TERMINAL_PROMPT', exec_env)
@@ -197,6 +201,59 @@ class MainTests(unittest.TestCase):
         self.assertEqual(clone_env['GH_TOKEN'], 'hatchward-proxy-managed')
         self.assertEqual(clone_env['GIT_TERMINAL_PROMPT'], '0')
         self.assertEqual(clone_env['HOME'], '/home/agent')
+
+
+class SessionTests(unittest.TestCase):
+    """The agent gets a session of its own, recorded for hatchward-stop."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.run = Path(self.tmp.name)
+        (self.run / 'workload').mkdir()
+        patcher = mock.patch.object(module, 'RUN', self.run)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_records_the_new_session_id(self):
+        with mock.patch.object(module.os, 'setsid') as setsid, mock.patch.object(module.os, 'getsid', return_value=4242), \
+                mock.patch.object(module.os, 'fork') as fork:
+            module.start_session()
+        setsid.assert_called_once_with()
+        fork.assert_not_called()
+        self.assertEqual((self.run / 'workload/agent.sid').read_text(), '4242\n')
+
+    def test_a_group_leader_forks_a_child_that_takes_the_session(self):
+        setsid = mock.Mock(side_effect=[PermissionError(1), None])
+        with mock.patch.object(module.os, 'setsid', setsid), mock.patch.object(module.os, 'fork', return_value=0), \
+                mock.patch.object(module.os, 'getsid', return_value=4243):
+            module.start_session()
+        self.assertEqual(setsid.call_count, 2)
+        self.assertEqual((self.run / 'workload/agent.sid').read_text(), '4243\n')
+
+    def test_the_parent_waits_and_passes_the_childs_status_on(self):
+        exits = []
+        for status, code in ((3 << 8, 3), (9, 128 + 9)):
+            with self.subTest(code=code), mock.patch.object(module.os, 'setsid', side_effect=PermissionError(1)), \
+                    mock.patch.object(module.os, 'fork', return_value=77), \
+                    mock.patch.object(module.os, 'waitpid', return_value=(77, status)), \
+                    mock.patch.object(module.os, '_exit', side_effect=lambda c: (exits.append(c), (_ for _ in ()).throw(SystemExit(c)))[1]), \
+                    self.assertRaises(SystemExit):
+                module.start_session()
+        self.assertEqual(exits, [3, 128 + 9])
+        self.assertFalse((self.run / 'workload/agent.sid').exists())
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'needs a real setsid')
+    def test_a_real_process_ends_up_leading_its_own_session(self):
+        code = ('import importlib.util,os,sys;from pathlib import Path;'
+                f's=importlib.util.spec_from_file_location("run",{str(Path(__file__).parents[1] / "run.py")!r});'
+                'm=importlib.util.module_from_spec(s);s.loader.exec_module(m);'
+                f'm.RUN=Path({str(self.run)!r});m.start_session();print(os.getsid(0)==os.getpid())')
+        out = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, check=True)
+        self.assertEqual(out.stdout.strip(), 'True')
+        self.assertRegex((self.run / 'workload/agent.sid').read_text(), r'^[0-9]+\n$')
 
 
 class ExitTests(unittest.TestCase):

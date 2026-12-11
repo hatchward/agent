@@ -39,6 +39,12 @@ mkdir -m 0700 /run/hatchward/bridge
 mkdir -m 0755 /run/hatchward/workload
 chown 1000:1000 /run/hatchward/workload
 ln -s workload/manifest.json /run/hatchward/manifest.json
+# hatchward-run (as the agent) writes these; hatchward-stop and the prompt read them here.
+ln -s workload/agent.sid /run/hatchward/agent.sid
+ln -s workload/lessons.md /run/hatchward/lessons.md
+# hatchward-learn (as the agent) writes its result here (workflow stages spec §6.3).
+mkdir -m 0755 /run/hatchward/learn
+chown 1000:1000 /run/hatchward/learn
 ln -s gateway/actions.sock /run/hatchward/actions.sock
 chown 10002:10002 /run/hatchward/bridge
 # Gateway needs to create actions.sock but must not own the run directory.

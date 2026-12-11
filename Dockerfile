@@ -128,6 +128,7 @@ COPY --chmod=755 runtime/channel.sh /usr/local/bin/hatchward-channel
 COPY --chmod=755 runtime/import.sh /usr/local/bin/hatchward-import
 COPY --chmod=755 runtime/configure.sh /usr/local/bin/hatchward-configure
 COPY --chmod=755 runtime/run.sh /usr/local/bin/hatchward-run
+COPY --chmod=755 runtime/stop.sh /usr/local/bin/hatchward-stop
 COPY --chmod=755 runtime/connect.sh /usr/local/bin/hatchward-connect
 # ssh reads the SSH remotes hatchward-configure pins, if any (none: the Include matches nothing).
 RUN printf 'Include /run/hatchward/ssh_config\n' > /etc/ssh/ssh_config.d/hatchward.conf && \
