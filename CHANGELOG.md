@@ -7,6 +7,8 @@ All notable changes to the agent images are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.10.0]
+
 ### Added
 - The Claude image declares `workflow-outcome` in `org.hatchward.agent.features`,
   for core's workflow stages. A new `hatchward-outcome` helper in the base image
