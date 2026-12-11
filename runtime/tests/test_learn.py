@@ -20,7 +20,9 @@ schema_spec = importlib.util.spec_from_file_location('schema', HERE / 'schema.py
 schema = importlib.util.module_from_spec(schema_spec)
 schema_spec.loader.exec_module(schema)
 
-FIXTURE = json.loads((HERE.parents[1] / 'tests/fixtures/contracts/runner-learn-interface.json').read_text())
+CONTRACTS = HERE.parents[1] / 'tests/fixtures/contracts'
+FIXTURE = json.loads((CONTRACTS / 'runner-learn-interface.json').read_text())
+RESULT_SCHEMA = json.loads((CONTRACTS / 'learn-result.schema.json').read_text())
 ASSIGNMENT = '10000000-0000-4000-8000-000000000001'
 BRANCH = 'hatchward/learn/t-4f1c9e2a-10000000'
 
@@ -151,14 +153,14 @@ class LearnTests(unittest.TestCase):
         path = self.run_dir / 'learn/result.json'
         result = json.loads(path.read_text()) if path.exists() else None
         if result is not None:
-            self.assertEqual(schema.errors(FIXTURE['resultSchema'], result), [], result)
+            self.assertEqual(schema.errors(RESULT_SCHEMA, result), [], result)
             self.assertLessEqual(len(path.read_bytes()), 4096)
         return code, result
 
     # --- the interface ---------------------------------------------------------------------------
 
     def test_every_valid_argument_list_in_the_fixture_finishes(self):
-        for case in FIXTURE['arguments']['valid']:
+        for case in FIXTURE['argv']['valid']:
             with self.subTest(case['name']):
                 (self.run_dir / 'learn/result.json').unlink(missing_ok=True)
                 code, result = self.learn(case['argv'])
@@ -166,18 +168,21 @@ class LearnTests(unittest.TestCase):
                 self.assertIsNotNone(result)
 
     def test_every_invalid_argument_list_in_the_fixture_gets_its_exit_code_and_no_result(self):
-        for case in FIXTURE['arguments']['invalid']:
+        for case in FIXTURE['argv']['invalid']:
             with self.subTest(case['name']):
+                (self.run_dir / 'learn/result.json').unlink(missing_ok=True)
                 code, result = self.learn(case['argv'])
                 self.assertEqual(code, case['exitCode'])
                 self.assertIsNone(result)
                 self.assertIn('usage: hatchward-learn', self.stderr)
 
     def test_the_fixture_results_validate_as_the_fixture_says(self):
-        for result in FIXTURE['results']['valid']:
-            self.assertEqual(schema.errors(FIXTURE['resultSchema'], result), [])
-        for result in FIXTURE['results']['invalid']:
-            self.assertNotEqual(schema.errors(FIXTURE['resultSchema'], result), [])
+        for case in FIXTURE['result']['valid']:
+            with self.subTest(case['name']):
+                self.assertEqual(schema.errors(RESULT_SCHEMA, case['value']), [])
+        for case in FIXTURE['result']['invalid']:
+            with self.subTest(case['name']):
+                self.assertNotEqual(schema.errors(RESULT_SCHEMA, case['value']), [])
 
     def test_an_image_without_a_learn_agent_exits_2_and_does_nothing(self):
         self.f.agent.unlink()
@@ -349,12 +354,14 @@ printf 'print(3)\\n' > src/app.py
         body = json.loads((self.f.root / 'pr-request.json').read_text())['body']
         self.assertNotIn('What the agent changed', body)
 
-    def test_the_title_is_one_line_of_at_most_256_characters(self):
-        self.learn(args=argv(pr_title='Learn from Build:\n' + 'x' * 400),
+    def test_the_title_is_one_line_and_over_256_characters_is_a_bad_argv(self):
+        self.learn(args=argv(pr_title='Learn from Build:\n  dark theme'),
                    actions='cd "$HATCHWARD_LEARN_CODE_DIR"; printf "fix\\n" > fix.txt')
         title = json.loads((self.f.root / 'pr-request.json').read_text())['title']
-        self.assertEqual(len(title), 256)
-        self.assertTrue(title.startswith('Learn from Build: xxx'))
+        self.assertEqual(title, 'Learn from Build: dark theme')
+        (self.run_dir / 'learn/result.json').unlink()
+        code, result = self.learn(args=argv(pr_title='x' * 257))
+        self.assertEqual((code, result), (1, None))
 
     def test_a_failed_try_says_no_outcome_and_has_no_run_pull_request_link(self):
         self.learn(args=argv(outcome='failed', run_pr_url=None),
@@ -363,11 +370,29 @@ printf 'print(3)\\n' > src/app.py
         self.assertIn('(no outcome, after a failed try)', body)
         self.assertNotIn("The run's pull request", body)
 
-    def test_no_code_arguments_means_code_skipped(self):
-        code, result = self.learn(argv(repo=None, base=None, learn_branch=None, pr_title=None, ticket_url=None,
-                                       run_url=None, run_pr_url=None))
-        self.assertEqual(code, 0, self.stderr)
-        self.assertEqual(result['code'], {'state': 'skipped'})
+    def test_the_agent_prompt_is_the_fixture_examples_exactly(self):
+        for case in FIXTURE['stdin']['examples']:
+            with self.subTest(case['name']):
+                code, _ = self.learn(args=argv(stage=case['values']['stage']), prompt=case['stdin'].encode())
+                self.assertEqual(code, 0, self.stderr)
+                self.assertEqual((self.f.root / 'prompt.txt').read_text(), case['agentPrompt'])
+
+    def test_the_interface_constants_match_the_fixture(self):
+        self.assertEqual(module.WHERE_TO_WRITE, FIXTURE['stdin']['whereToWrite'])
+        self.assertEqual(module.AGENT_SECONDS, FIXTURE['environment']['agentSeconds'])
+        self.assertEqual(module.RESULT_MAX_BYTES, FIXTURE['environment']['resultFileMaxBytes'])
+        self.assertEqual(module.LESSONS_BRANCH, FIXTURE['docs']['reviewBranch'])
+        for path in FIXTURE['code']['excludedPaths']:
+            with self.subTest(path):
+                probe = path + 'x.yml' if path.endswith('/') else path
+                self.assertTrue(module.excluded(probe) and module.excluded('a/b/' + probe), probe)
+
+    def test_plain_names_go_in_the_front_matter_as_the_fixture_writes_them(self):
+        template = FIXTURE['docs']['frontMatter']
+        self.assertEqual(module.front_matter({'--project': 'Storefront', '--stage': 'Code review'}),
+                         template.replace('{{project}}', 'Storefront').replace('{{stage}}', 'Code review'))
+        self.assertEqual(module.front_matter({'--project': 'a: b', '--stage': 'true'}),
+                         '---\nproject: "a: b"\nstage: "true"\n---\n')
 
     # --- the lessons ------------------------------------------------------------------------------
 
@@ -380,7 +405,7 @@ printf 'stray\\n' > "$(dirname "$HATCHWARD_LESSONS_FILE")/other.md"
         self.assertEqual(result['docs'], {'state': 'pushed'})
         self.assertIn('refs/heads/hatchward/lessons', self.f.branches(self.f.vault))
         content = git('--git-dir', str(self.f.vault), 'show', 'hatchward/lessons:hatchward/lessons/p1/build.md', env=self.f.env)
-        self.assertEqual(content, '---\nproject: "Shop"\nstage: "Build"\n---\nRun the linter before the tests.\n')
+        self.assertEqual(content, '---\nproject: Shop\nstage: Build\n---\nRun the linter before the tests.\n')
         files = git('--git-dir', str(self.f.vault), 'diff', '--name-only', 'main', 'hatchward/lessons', env=self.f.env).split()
         self.assertEqual(files, ['hatchward/lessons/p1/build.md'])
         subject = git('--git-dir', str(self.f.vault), 'log', '-1', '--format=%s', 'hatchward/lessons', env=self.f.env).strip()
@@ -395,7 +420,7 @@ printf 'stray\\n' > "$(dirname "$HATCHWARD_LESSONS_FILE")/other.md"
                                   actions='printf "Second.\\n" >> "$HATCHWARD_LESSONS_FILE"')
         self.assertEqual(result['docs'], {'state': 'pushed'})
         content = git('--git-dir', str(self.f.vault), 'show', 'hatchward/lessons:hatchward/lessons/p1/build.md', env=self.f.env)
-        self.assertEqual(content, '---\nproject: "Shop renamed"\nstage: "Build"\n---\nFirst.\nSecond.\n')
+        self.assertEqual(content, '---\nproject: Shop renamed\nstage: Build\n---\nFirst.\nSecond.\n')
 
     def test_an_unchanged_lessons_file_is_unchanged_even_when_only_the_names_differ(self):
         self.learn(actions='printf "First.\\n" >> "$HATCHWARD_LESSONS_FILE"')

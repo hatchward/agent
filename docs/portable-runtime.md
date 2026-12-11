@@ -288,14 +288,15 @@ a learn step only to an image that declares the feature.
    600 s, with the rendered learn prompt on stdin:
 
    ```text
-   hatchward-learn --stage NAME --outcome NAME|failed [--project NAME]
-     [--repo OWNER/NAME --base BRANCH --learn-branch hatchward/learn/t-HEX8-HEX8
-      --pr-title TITLE --ticket-url URL --run-url URL [--run-pr-url URL]]
-     [--docs-repo OWNER/NAME --docs-branch BRANCH --docs-file PATH]
+   hatchward-learn --stage NAME --project NAME --outcome NAME|failed
+     --repo OWNER/NAME --base BRANCH --learn-branch hatchward/learn/t-HEX8-HEX8
+     --pr-title TITLE --ticket-url URL --run-url URL [--run-pr-url URL]
+     [--docs-repo OWNER/NAME --docs-branch BRANCH --docs-file PATH.md]
    ```
 
-   The code arguments come all together or not at all, and so do the docs
-   arguments. Exit 0: finished, and `/run/hatchward/learn/result.json` says
+   The docs arguments come all together or not at all. The interface is
+   core's `runner-learn-interface.json`, copied into
+   `tests/fixtures/contracts/` and tested against. Exit 0: finished, and `/run/hatchward/learn/result.json` says
    what happened. Exit 1: failed, including a malformed argument list. Exit 2:
    the image has no learn agent (`/usr/local/bin/agent-learn`).
 4. **Two fresh checkouts.** The base branch is fetched into a new repository at
