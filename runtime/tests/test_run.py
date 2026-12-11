@@ -157,20 +157,21 @@ class MainTests(unittest.TestCase):
 
     def test_without_repository_only_git_config_runs(self):
         calls = self.run_main({'GH_TOKEN': 'hatchward-proxy-managed'})
-        self.assertEqual([c[:3] for c in calls[:-2]], [['git', 'config', '--global']] * 4)
-        self.assertEqual(calls[-2], 'session')
+        self.assertEqual(calls[0], 'session')
+        self.assertEqual([c[:3] for c in calls[1:-1]], [['git', 'config', '--global']] * 4)
         self.assertEqual(calls[-1][:2], ('exec', ['agent-cmd', '--flag']))
 
     def test_with_repository_clones_after_git_config_and_before_exec(self):
         calls = self.run_main({'GH_TOKEN': 'hatchward-proxy-managed', 'AGENT_REPO': 'o/r',
                                'AGENT_BASE_BRANCH': 'develop'})
+        self.assertEqual(calls[0], 'session')  # first, so a stop during the clone ends it too
+        calls = calls[1:]
         self.assertEqual([c[:3] for c in calls[:4]], [['git', 'config', '--global']] * 4)
         self.assertEqual(calls[4], ['git', 'clone', '-q', '--branch', 'develop', '--',
                                     'https://github.com/o/r.git', '/workspace'])
         self.assertEqual(calls[5], ['git', '-C', '/workspace', 'submodule', '-q', 'update', '--init', '--recursive'])
-        self.assertEqual(calls[6], 'session')
-        self.assertEqual(calls[7][0], 'exec')
-        exec_env = calls[7][2]
+        self.assertEqual(calls[6][0], 'exec')
+        exec_env = calls[6][2]
         self.assertEqual(exec_env['GH_TOKEN'], 'hatchward-proxy-managed')
         self.assertEqual(exec_env['HTTPS_PROXY'], PROXY)
         self.assertNotIn('GIT_TERMINAL_PROMPT', exec_env)
@@ -180,7 +181,8 @@ class MainTests(unittest.TestCase):
         with mock.patch.object(module, 'fetch_lessons', lambda manifest, env: seen.append(manifest)):
             calls = self.run_main({'GH_TOKEN': 'hatchward-proxy-managed'})
         self.assertEqual(seen, [{'agent': {}}])
-        self.assertEqual(calls[-2], 'session')
+        self.assertEqual(calls[0], 'session')
+        self.assertEqual(calls[-1][0], 'exec')
 
     def test_output_format_reaches_the_image_command_only_when_configured(self):
         on = self.run_main({'GH_TOKEN': 'hatchward-proxy-managed', 'AGENT_OUTPUT_FORMAT': 'stream-json'})

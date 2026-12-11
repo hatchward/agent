@@ -198,6 +198,8 @@ def main():
     with path.open('xb') as output:
         output.write(manifest)
     path.chmod(0o600)
+    # Before the clone and the lessons fetch, so hatchward-stop also ends a run cancelled during them.
+    start_session()
     env = workload_env(config)
     configure_git(env)
     clone_repository(config, env)
@@ -206,7 +208,6 @@ def main():
     fd = os.open('/dev/null', os.O_RDONLY)
     os.dup2(fd, 0)
     os.close(fd)
-    start_session()
     os.execvpe(sys.argv[1], sys.argv[1:], env)
 
 

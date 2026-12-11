@@ -7,4 +7,4 @@ from core and update the commit.
 - `runner-learn-interface.json`: `packages/contracts/fixtures/v1/runner-learn-interface.json`, unchanged.
 - `learn-result.schema.json`: the `learn*` entries of `$defs` in
   `packages/contracts/schemas/v1/assignment-event.schema.json` (`LearnResultFileV1` and what it
-  references), unchanged, under a root `$ref` to `learnResultFile`.
+  references), unchanged apart from formatting, under a root `$ref` to `learnResultFile`.

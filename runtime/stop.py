@@ -18,21 +18,31 @@ import os
 from pathlib import Path
 import re
 import signal
+import stat
 import sys
 import time
 
 RUN = Path('/run/hatchward')
 PROC = Path('/proc')
-WAIT_SECONDS = 10.0
+WAIT_SECONDS = 8.0  # inside the contract's 10 s, which also covers the exec and Python starting
 POLL_SECONDS = 0.1
 
 
 def read_session():
     """The recorded session id, or None when no agent started. Raises ValueError when unusable."""
+    # The agent can write the file it links to: no symlink chain, no FIFO, no device, and a short read.
     try:
-        text = (RUN / 'agent.sid').read_text()
+        fd = os.open(RUN / 'agent.sid', os.O_RDONLY | os.O_NONBLOCK)
     except FileNotFoundError:
         return None
+    except OSError as error:
+        raise ValueError('agent.sid cannot be opened') from error
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError('agent.sid is not a regular file')
+        text = os.read(fd, 16).decode('ascii', errors='replace')
+    finally:
+        os.close(fd)
     if not re.fullmatch(r'[0-9]{1,10}\n?', text):
         raise ValueError('agent.sid is not a session id')
     sid = int(text)

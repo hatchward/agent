@@ -31,10 +31,12 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run as workload  # noqa: E402  (the runtime directory, not an installed package)
+import stop  # noqa: E402
 
 RUN = workload.RUN
 WORK = Path('/tmp/hatchward-learn')
@@ -49,6 +51,9 @@ SYSTEM_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
 AGENT_SECONDS = 480
 AGENT_GRACE_SECONDS = 10
 GIT_SECONDS = 45
+# Every git and gh call ends by then, so result.json is written inside the bound.
+STEP_SECONDS = 590
+LESSONS_PUSH_TRIES = 4  # the first push and up to 3 retries, each rebased on the remote branch
 PROMPT_MAX_BYTES = 64 * 1024
 PR_BODY_MAX_BYTES = 8 * 1024
 TITLE_MAX = 256
@@ -143,36 +148,58 @@ def parse_args(argv):
 
 
 class Git:
-    """git and gh for the step's own work: the system binaries, this step's configuration only."""
+    """git and gh for the step's own work: the system binaries, this step's configuration only.
 
-    def __init__(self, env):
-        config = WORK / 'gitconfig'
-        config.write_text('[user]\n\tname = hatchward-agent\n\temail = agent@hatchward.invalid\n'
-                          '[credential]\n\thelper = !gh auth git-credential\n'
-                          '[core]\n\thooksPath = /dev/null\n\tfsmonitor = false\n'
+    Every git call also gets core.hooksPath and core.fsmonitor on the command
+    line, which outranks any file, and has the checkout's .git/config put back
+    first. configure() writes the step's gitconfig and gh directory to a new
+    directory: the step calls it again after the agent, so a file the agent
+    rewrote is never read.
+    """
+
+    def __init__(self, env, deadline):
+        self.base_env = env
+        self.deadline = deadline
+        self.checkouts = {}
+        self.configure()
+
+    def configure(self):
+        home = Path(tempfile.mkdtemp(prefix='git-', dir=WORK))
+        config = home / 'gitconfig'
+        config.write_text('[credential]\n\thelper = !gh auth git-credential\n'
                           '[commit]\n\tgpgsign = false\n[advice]\n\tdetachedHead = false\n')
-        self.env = dict(env, PATH=SYSTEM_PATH, GIT_TERMINAL_PROMPT='0', GIT_CONFIG_NOSYSTEM='1',
-                        GIT_CONFIG_GLOBAL=str(config), GH_CONFIG_DIR=str(WORK / 'gh'), GH_PROMPT_DISABLED='1',
-                        **IDENTITY)
-        for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
+        (home / 'gh').mkdir(mode=0o700)
+        self.env = dict(self.base_env, PATH=SYSTEM_PATH, GIT_TERMINAL_PROMPT='0', GIT_CONFIG_NOSYSTEM='1',
+                        GIT_CONFIG_GLOBAL=str(config), GH_CONFIG_DIR=str(home / 'gh'), GH_PROMPT_DISABLED='1',
+                        GIT_NO_REPLACE_OBJECTS='1', GIT_LITERAL_PATHSPECS='1', **IDENTITY)
+        for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR',
                     'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_EXEC_PATH',
-                    'GIT_ASKPASS', 'SSH_ASKPASS', 'GIT_EXTERNAL_DIFF', 'GIT_PAGER', 'PAGER', 'GH_HOST'):
+                    'GIT_ASKPASS', 'SSH_ASKPASS', 'GIT_EXTERNAL_DIFF', 'GIT_PAGER', 'PAGER', 'GH_HOST',
+                    'GIT_REPLACE_REF_BASE', 'GIT_GRAFT_FILE'):
             self.env.pop(key, None)
 
-    def __call__(self, *args, cwd=None, timeout=GIT_SECONDS, input=None):
+    def timeout(self, most):
+        return max(1.0, min(most, self.deadline - time.monotonic()))
+
+    def run(self, argv, cwd=None, timeout=GIT_SECONDS, input=None):
         try:
-            return subprocess.run(['git', *args], cwd=cwd, env=self.env, input=input,
+            return subprocess.run(argv, cwd=cwd, env=self.env, input=input,
                                   stdin=None if input is not None else subprocess.DEVNULL,
-                                  capture_output=True, timeout=timeout)
+                                  capture_output=True, timeout=self.timeout(timeout))
         except subprocess.TimeoutExpired as expired:
             return subprocess.CompletedProcess(expired.cmd, 124, b'', b'timed out')
 
+    def __call__(self, *args, cwd=None, timeout=GIT_SECONDS, input=None):
+        config = self.checkouts.get(str(cwd)) if cwd is not None else None
+        if config is not None:
+            path = Path(cwd) / '.git/config'
+            path.unlink(missing_ok=True)
+            path.write_bytes(config)
+        return self.run(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', *args],
+                        cwd=cwd, timeout=timeout, input=input)
+
     def gh(self, *args, timeout=30):
-        try:
-            return subprocess.run(['gh', *args], env=self.env, stdin=subprocess.DEVNULL,
-                                  capture_output=True, timeout=timeout)
-        except subprocess.TimeoutExpired as expired:
-            return subprocess.CompletedProcess(expired.cmd, 124, b'', b'timed out')
+        return self.run(['gh', *args], timeout=timeout)
 
 
 class Checkout:
@@ -192,6 +219,7 @@ class Checkout:
             if result.returncode:
                 return result
             self.config = (self.path / '.git/config').read_bytes()
+            self.git.checkouts[str(self.path)] = self.config
         result = self.git('fetch', '-q', '--depth', '1', '--no-tags', '--',
                           f'https://github.com/{self.repo}.git', f'refs/heads/{branch}', cwd=self.path)
         if result.returncode:
@@ -207,10 +235,14 @@ class Checkout:
         git_dir = self.path / '.git'
         if git_dir.is_symlink() or not git_dir.is_dir():
             raise RuntimeError(f'{self.path} lost its repository')
-        (git_dir / 'config').unlink(missing_ok=True)
-        (git_dir / 'config').write_bytes(self.config)
+        # Files that make git read another repository's config or objects: refuse, never follow.
+        for name in ('commondir', 'gitdir', 'objects/info/alternates', 'objects/info/http-alternates',
+                     'info/grafts'):
+            if os.path.lexists(git_dir / name):
+                raise RuntimeError(f'{self.path} has a planted .git/{name}')
         for name in ('info/attributes', 'info/exclude', 'index.lock', 'shallow.lock'):
             (git_dir / name).unlink(missing_ok=True)
+        shutil.rmtree(git_dir / 'refs/replace', ignore_errors=True)
         # Whatever the agent committed or checked out, the change is measured from the base.
         result = self.git('reset', '-q', '--soft', self.base, cwd=self.path)
         if result.returncode:
@@ -223,10 +255,14 @@ class Checkout:
 
 
 def excluded(path):
+    """An excluded file, an excluded directory, or something inside one, at any depth.
+
+    The last part counts too: a symlink named .claude is one path, not a directory.
+    """
     parts = path.split('/')
-    if parts[-1] in EXCLUDED_NAMES or any(part in EXCLUDED_DIRS for part in parts[:-1]):
+    if parts[-1] in EXCLUDED_NAMES or any(part in EXCLUDED_DIRS for part in parts):
         return True
-    return any(parts[i] == '.github' and parts[i + 1] == 'workflows' for i in range(len(parts) - 2))
+    return any(parts[i] == '.github' and parts[i + 1] == 'workflows' for i in range(len(parts) - 1))
 
 
 def escapes(root, path):
@@ -239,6 +275,23 @@ def escapes(root, path):
         return True
     resolved = os.path.normpath(os.path.join(os.path.dirname(path), target))
     return resolved == '..' or resolved.startswith('../')
+
+
+def utf8(path):
+    try:
+        path.encode('utf-8')
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def committed_paths(checkout):
+    """What HEAD changes from the base, read from the commits themselves, not the index."""
+    result = checkout.git('diff-tree', '-r', '--name-only', '-z', '--no-renames', checkout.base, 'HEAD',
+                          cwd=checkout.path)
+    if result.returncode:
+        raise RuntimeError('cannot list the commit')
+    return [p for p in result.stdout.decode(errors='surrogateescape').split('\0') if p]
 
 
 def staged_changes(checkout):
@@ -289,13 +342,15 @@ def finish_code(git, checkout, args):
         for start in range(0, len(dropped), 200):
             if git('reset', '-q', checkout.base, '--', *dropped[start:start + 200], cwd=checkout.path).returncode:
                 raise RuntimeError('cannot leave the excluded paths out')
-    listed = [path for path in dropped if len(path) <= PATH_MAX][:DROPPED_MAX]
+    listed = [path for path in dropped if len(path) <= PATH_MAX and utf8(path)][:DROPPED_MAX]
     result = {'droppedPaths': listed} if listed else {}
     if not staged_changes(checkout):
         return {'state': 'unchanged', **result}
     message = f'Learn from {args["--stage"]} (Hatchward)\n\nHatchward-Learn: {assignment_id()}\n'
     if git('commit', '-q', '--no-verify', '-F', '-', cwd=checkout.path, input=message.encode()).returncode:
         raise RuntimeError('cannot commit the changes')
+    if any(excluded(p) or escapes(checkout.path, p) for p in committed_paths(checkout)):
+        raise RuntimeError('the commit holds a path that is left out')
     branch = args['--learn-branch']
     if checkout.push(branch).returncode:
         return {'state': 'push_failed', **result}
@@ -373,10 +428,31 @@ def finish_docs(git, checkout, original, args):
     message = f'Lessons from {args["--stage"]} (Hatchward)\n\nHatchward-Learn: {assignment_id()}\n'
     if git('commit', '-q', '--no-verify', '-F', '-', cwd=checkout.path, input=message.encode()).returncode:
         raise RuntimeError('cannot commit the lessons')
-    pushed = checkout.push(LESSONS_BRANCH)
-    if pushed.returncode:
-        return {'state': 'push_failed', 'reason': workload.failure_class(pushed.stderr)}
-    return {'state': 'pushed'}
+    if committed_paths(checkout) != [args['--docs-file']]:
+        raise RuntimeError('the lessons commit holds more than the lessons file')
+    for attempt in range(LESSONS_PUSH_TRIES):
+        pushed = checkout.push(LESSONS_BRANCH)
+        if pushed.returncode == 0:
+            return {'state': 'pushed'}
+        reason = workload.failure_class(pushed.stderr)
+        if reason != 'rejected' or attempt == LESSONS_PUSH_TRIES - 1 or not rebase_lessons(checkout, args):
+            return {'state': 'push_failed', 'reason': reason}
+    return {'state': 'push_failed', 'reason': 'rejected'}
+
+
+def rebase_lessons(checkout, args):
+    """Put the lessons commit on the remote hatchward/lessons as it is now. False on any conflict."""
+    git = checkout.git
+    fetched = git('fetch', '-q', '--depth', '1', '--no-tags', '--',
+                  f'https://github.com/{checkout.repo}.git', f'refs/heads/{LESSONS_BRANCH}', cwd=checkout.path)
+    if fetched.returncode:
+        return False
+    tip = git('rev-parse', 'FETCH_HEAD', cwd=checkout.path).stdout.decode().strip()
+    if git('rebase', '-q', '--onto', tip, 'HEAD~1', cwd=checkout.path).returncode:
+        git('rebase', '--abort', cwd=checkout.path)
+        return False
+    checkout.base = tip
+    return committed_paths(checkout) == [args['--docs-file']]
 
 
 def assignment_id():
@@ -388,8 +464,15 @@ def assignment_id():
 
 
 def end_session(pid):
-    """SIGTERM, then SIGKILL after the grace period, to the agent's whole session."""
+    """SIGTERM, then SIGKILL after the grace period, to the agent's process group and whole session."""
     for sig, wait in ((signal.SIGTERM, AGENT_GRACE_SECONDS), (signal.SIGKILL, 0)):
+        if sig == signal.SIGKILL:
+            # Processes that left the group but not the session (hatchward-stop's rule), where /proc shows them.
+            for member in stop.session_members(pid) if stop.PROC.is_dir() else []:
+                try:
+                    os.kill(member, sig)
+                except (ProcessLookupError, PermissionError):
+                    pass
         try:
             os.killpg(pid, sig)
         except ProcessLookupError:
@@ -450,10 +533,9 @@ def learn(argv, stdin):
     env = workload.workload_env(config)
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(mode=0o700)
-    (WORK / 'gh').mkdir(mode=0o700)
-    git = Git(env)
+    git = Git(env, started + STEP_SECONDS)
 
-    code = docs = None
+    docs = None
     code_result = {'state': 'skipped'}
     code = Checkout(git, WORK / 'code', args['--repo'])
     if code.fetch(args['--base']) is not None:
@@ -478,6 +560,7 @@ def learn(argv, stdin):
     text = prompt.decode('utf-8', errors='replace').rstrip('\n') + '\n\n' + where
     status = run_agent(text.encode(), agent_env, started + AGENT_SECONDS)
     print(f'hatchward-learn: the agent exited with status {status}', file=sys.stderr)
+    git.configure()  # the agent could have rewritten the first configuration
 
     if code:
         try:

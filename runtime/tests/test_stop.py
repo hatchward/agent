@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 from pathlib import Path
 import signal
@@ -89,6 +90,22 @@ class StopTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self.stop(fake, text), 1)
         self.assertEqual(fake.killed, [])
+
+    def test_a_session_file_that_is_not_a_regular_file_is_refused_without_blocking(self):
+        sid = self.run_dir / 'agent.sid'
+        os.mkfifo(sid)
+        self.assertEqual(module.stop(), 1)
+        sid.unlink()
+        sid.symlink_to('/dev/zero')
+        self.assertEqual(module.stop(), 1)
+        sid.unlink()
+        sid.write_text('41' + ' ' * 100 + '\n')
+        self.assertEqual(module.stop(), 1)  # only 16 bytes are read: '41' and spaces is no session id
+
+    def test_waits_less_than_the_contracts_bound(self):
+        fixture = json.loads((Path(__file__).parents[2] / 'tests/fixtures/contracts/runner-learn-interface.json')
+                             .read_text())
+        self.assertLess(module.WAIT_SECONDS, fixture['stop']['boundSeconds'])
 
     def test_exits_1_when_a_process_outlives_the_wait(self):
         fake = FakeProc(self.proc, {41: (41, 'claude')})

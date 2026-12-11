@@ -7,10 +7,7 @@
       "description": "What hatchward-learn writes to /run/hatchward/learn/result.json, at most 4096 bytes (fixtures/v1/runner-learn-interface.json). The runner reads it after the exec and copies code and docs into the terminal event's learn. Advisory: the agent runs as the same user and could rewrite it.",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "code",
-        "docs"
-      ],
+      "required": ["code", "docs"],
       "properties": {
         "code": {
           "$ref": "#/$defs/learnCodeResult"
@@ -40,10 +37,7 @@
       "description": "A pull request opened, or one already open for the learn branch.",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "state",
-        "pullRequestUrl"
-      ],
+      "required": ["state", "pullRequestUrl"],
       "properties": {
         "state": {
           "type": "string",
@@ -64,10 +58,7 @@
       "description": "The learn branch was pushed and GitHub refused the pull request: branch names it, so a person can open one by hand.",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "state",
-        "branch"
-      ],
+      "required": ["state", "branch"],
       "properties": {
         "state": {
           "type": "string",
@@ -87,18 +78,11 @@
       "description": "unchanged (nothing to commit), fetch_failed (no checkout of the base), push_failed (the push was rejected), or skipped.",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "state"
-      ],
+      "required": ["state"],
       "properties": {
         "state": {
           "type": "string",
-          "enum": [
-            "unchanged",
-            "fetch_failed",
-            "push_failed",
-            "skipped"
-          ]
+          "enum": ["unchanged", "fetch_failed", "push_failed", "skipped"]
         },
         "droppedPaths": {
           "$ref": "#/$defs/learnDroppedPaths"
@@ -135,16 +119,11 @@
       "description": "The lessons file was pushed, or was unchanged.",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "state"
-      ],
+      "required": ["state"],
       "properties": {
         "state": {
           "type": "string",
-          "enum": [
-            "pushed",
-            "unchanged"
-          ]
+          "enum": ["pushed", "unchanged"]
         }
       }
     },
@@ -153,26 +132,15 @@
       "description": "The vault couldn't be fetched (unreachable) or the push was rejected (push_failed). reason is a class, never provider text.",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "state",
-        "reason"
-      ],
+      "required": ["state", "reason"],
       "properties": {
         "state": {
           "type": "string",
-          "enum": [
-            "unreachable",
-            "push_failed"
-          ]
+          "enum": ["unreachable", "push_failed"]
         },
         "reason": {
           "type": "string",
-          "enum": [
-            "auth",
-            "not_found",
-            "network",
-            "rejected"
-          ]
+          "enum": ["auth", "not_found", "network", "rejected"]
         }
       }
     },
@@ -181,9 +149,7 @@
       "description": "No vault in the manifest. reason unprotected when the scheduler left it out because docs.branch lost its pull-request protection; the runner records that from the manifest.",
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "state"
-      ],
+      "required": ["state"],
       "properties": {
         "state": {
           "type": "string",

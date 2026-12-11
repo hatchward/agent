@@ -279,10 +279,11 @@ a learn step only to an image that declares the feature.
    right after the prompt and before `## Task`. A vault that is unreachable, a
    missing or empty file, or a timeout leaves the section out and the run goes
    ahead; the log says which.
-2. **The agent in its own session.** `hatchward-run` starts the agent in a new
-   session and writes its id to `/run/hatchward/agent.sid`. After the run, the
-   runner calls `hatchward-stop`, which kills every process of that session
-   as the agent user and waits up to 10 s. Exit 0: none is left. Exit 1: the
+2. **The agent in its own session.** `hatchward-run` starts a new session
+   before it clones, and writes its id to `/run/hatchward/agent.sid`. After
+   the run, the runner calls `hatchward-stop`, which kills every process of
+   that session as the agent user and waits up to 8 s, inside the
+   contract's 10 s. Exit 0: none is left. Exit 1: the
    session id is unusable, or a process outlived the wait.
 3. **The learn step.** The runner then runs `hatchward-learn` once, bounded at
    600 s, with the rendered learn prompt on stdin:
@@ -316,16 +317,19 @@ a learn step only to an image that declares the feature.
    the base, `Learn from <stage> (Hatchward)` with a `Hatchward-Learn:
    <assignmentId>` trailer. `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`,
    `.mcp.json`, `.claude/`, `.riprap/` and `.github/workflows/` are left out at
-   any depth, and so are symlinks that point outside the checkout; the pull
-   request lists them. The commit is pushed without force to the
+   any depth, whether a file, a directory or a symlink by that name, and so
+   are symlinks that point outside the checkout; the pull request lists them.
+   The commit itself is checked again before the push. The commit is pushed without force to the
    `--learn-branch` and opened as a pull request of its own through the
    proxy, never onto the run's. Its body starts with a fixed header and the
    ticket, run and run pull request links, then the agent's
    `$HATCHWARD_LEARN_PR_BODY` (at most 8 KiB).
 7. **The lessons.** Only the lessons file is committed, as a regular file with
    its `project` and `stage` front matter rewritten, and pushed without force
-   to `hatchward/lessons` for a person to merge. A push that the branch moved
-   under is `push_failed`, not retried.
+   to `hatchward/lessons` for a person to merge. When the branch moved under
+   it, the commit is rebased onto the remote branch and pushed again, up to 3
+   times; a conflict, such as another step changing the same lessons file, is
+   `push_failed`.
 8. **The result.** `result.json` (at most 4 KiB) holds `code.state`
    (`pr_opened`, `unchanged`, `fetch_failed`, `push_failed`, `pr_failed` or
    `skipped`, with `pullRequestUrl`, `branch` and `droppedPaths` where they
@@ -336,9 +340,13 @@ a learn step only to an image that declares the feature.
 
 `hatchward-learn` runs as the agent user, so its checks are controls against
 mistakes and against what the agent leaves behind, not a boundary. Its own
-`git` and `gh` come from the system path, with configuration the step writes,
-and each checkout's `.git/config` is put back before they run, so no hook,
-alias, filter or `fsmonitor` the agent set runs in the wrapper.
+`git` and `gh` come from the system path, with configuration the step writes
+again after the agent exits, in a directory the agent never saw. Every git call
+has the checkout's `.git/config` put back first and gets `core.hooksPath` and
+`core.fsmonitor` on its command line. Replace refs and pathspec magic are off,
+and a checkout with a planted `commondir`, `gitdir`, alternates or grafts is
+refused. So no hook, alias, filter or `fsmonitor` the agent set runs in the
+wrapper, and its commits can't hide a path from the checks.
 
 The base image ships `hatchward-stop`, `hatchward-learn` and the lessons fetch,
 but no learn agent, so it doesn't declare `workflow-learn`. An image built
