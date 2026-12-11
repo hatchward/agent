@@ -240,9 +240,12 @@ class Checkout:
                      'info/grafts'):
             if os.path.lexists(git_dir / name):
                 raise RuntimeError(f'{self.path} has a planted .git/{name}')
-        for name in ('info/attributes', 'info/exclude', 'index.lock', 'shallow.lock'):
+        for name in ('info/attributes', 'info/exclude', 'index.lock', 'shallow.lock', 'HEAD.lock',
+                     'MERGE_HEAD', 'MERGE_MSG', 'MERGE_MODE', 'AUTO_MERGE', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'):
             (git_dir / name).unlink(missing_ok=True)
-        shutil.rmtree(git_dir / 'refs/replace', ignore_errors=True)
+        # A merge, rebase or cherry-pick the agent left half done would stop the reset and the rebase.
+        for name in ('refs/replace', 'rebase-merge', 'rebase-apply', 'sequencer'):
+            shutil.rmtree(git_dir / name, ignore_errors=True)
         # Whatever the agent committed or checked out, the change is measured from the base.
         result = self.git('reset', '-q', '--soft', self.base, cwd=self.path)
         if result.returncode:
@@ -448,6 +451,10 @@ def rebase_lessons(checkout, args):
     if fetched.returncode:
         return False
     tip = git('rev-parse', 'FETCH_HEAD', cwd=checkout.path).stdout.decode().strip()
+    # The agent's other edits in the vault are never pushed; they would only stop the rebase.
+    if (git('reset', '-q', '--hard', 'HEAD', cwd=checkout.path).returncode
+            or git('clean', '-ffdxq', cwd=checkout.path).returncode):
+        return False
     if git('rebase', '-q', '--onto', tip, 'HEAD~1', cwd=checkout.path).returncode:
         git('rebase', '--abort', cwd=checkout.path)
         return False
@@ -463,27 +470,44 @@ def assignment_id():
     return value if isinstance(value, str) and re.fullmatch(r'[0-9a-fA-F-]{36}', value) else 'unknown'
 
 
-def end_session(pid):
-    """SIGTERM, then SIGKILL after the grace period, to the agent's process group and whole session."""
-    for sig, wait in ((signal.SIGTERM, AGENT_GRACE_SECONDS), (signal.SIGKILL, 0)):
-        if sig == signal.SIGKILL:
-            # Processes that left the group but not the session (hatchward-stop's rule), where /proc shows them.
-            for member in stop.session_members(pid) if stop.PROC.is_dir() else []:
-                try:
-                    os.kill(member, sig)
-                except (ProcessLookupError, PermissionError):
-                    pass
+def end_session(process, grace=True):
+    """SIGTERM, then SIGKILL after the grace period, to the agent's process group and whole session.
+
+    Also after the agent exits on its own: nothing it started may keep running while the
+    wrapper commits and pushes.
+    """
+    pid = process.pid
+
+    def signal_all(sig):
+        """Signal the group and, where /proc shows them, the session. False when nothing is left."""
+        alive = False
         try:
             os.killpg(pid, sig)
-        except ProcessLookupError:
-            return
-        deadline = time.monotonic() + wait
-        while time.monotonic() < deadline:
+            alive = True
+        except (ProcessLookupError, PermissionError):
+            pass  # gone, or only the unreaped leader is left
+        # Processes that left the group but not the session (hatchward-stop's rule).
+        for member in stop.session_members(pid) if stop.PROC.is_dir() else []:
             try:
-                os.killpg(pid, 0)
-            except ProcessLookupError:
+                os.kill(member, sig)
+                alive = True
+            except (ProcessLookupError, PermissionError):
+                pass
+        return alive
+
+    if grace:
+        signal_all(signal.SIGTERM)
+        deadline = time.monotonic() + AGENT_GRACE_SECONDS
+        while time.monotonic() < deadline:
+            process.poll()  # reap the leader, so the check sees only what is left
+            if not signal_all(0):
                 return
             time.sleep(0.1)
+    for _ in range(20):
+        process.poll()
+        if not signal_all(signal.SIGKILL):
+            return
+        time.sleep(0.1)
 
 
 def run_agent(prompt, env, deadline):
@@ -495,10 +519,12 @@ def run_agent(prompt, env, deadline):
     except BrokenPipeError:
         pass
     try:
-        return process.wait(timeout=max(0.0, deadline - time.monotonic()))
+        status = process.wait(timeout=max(0.0, deadline - time.monotonic()))
+        end_session(process, grace=False)
+        return status
     except subprocess.TimeoutExpired:
         print('hatchward-learn: the agent ran out of time; keeping what it changed', file=sys.stderr)
-        end_session(process.pid)
+        end_session(process)
         return process.wait()
 
 

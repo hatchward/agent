@@ -408,6 +408,31 @@ printf 'fix\\n' > fix.txt
         self.assertEqual((code, result), (1, None))
         self.assertFalse(self.f.log.exists())
 
+    def test_a_merge_or_rebase_the_agent_left_half_done_does_not_lose_its_work(self):
+        code, result = self.learn(actions='''
+cd "$HATCHWARD_LEARN_CODE_DIR"; printf 'fix\\n' > fix.txt
+git rev-parse HEAD > .git/MERGE_HEAD; printf 'merge\\n' > .git/MERGE_MSG; mkdir -p .git/rebase-merge
+''')
+        self.assertEqual(code, 0, self.stderr)
+        self.assertEqual(result['code']['state'], 'pr_opened')
+        self.assertEqual(self.changed(), ['fix.txt'])
+
+    def test_what_the_agent_left_running_is_ended_before_the_wrapper_commits(self):
+        code, result = self.learn(actions=f'''
+sleep 60 & echo $! > {self.f.root}/child.pid
+cd "$HATCHWARD_LEARN_CODE_DIR"; printf 'fix\\n' > fix.txt
+''')
+        self.assertEqual(code, 0, self.stderr)
+        child = int((self.f.root / 'child.pid').read_text())
+        for _ in range(50):
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        else:
+            self.fail('a process the agent left behind outlived it')
+
     def test_a_dirty_workspace_is_never_the_learn_checkout(self):
         git('init', '-q', str(self.workspace), env=self.f.env)
         (self.workspace / 'scratch.txt').write_text('mid-run work\n')
@@ -572,6 +597,17 @@ cd {other} && {change} && git add -A && git -c user.name=a -c user.email=a@a com
         self.assertEqual(show('x'), 'x')
         log = git('--git-dir', str(self.f.vault), 'log', '--format=%s', 'hatchward/lessons', env=self.f.env).split('\n')
         self.assertEqual(log[:2], ['Lessons from Build (Hatchward)', 'meanwhile'])
+
+    def test_the_rebase_ignores_the_agents_other_edits_in_the_vault(self):
+        self.learn(actions='printf "First.\\n" >> "$HATCHWARD_LESSONS_FILE"')
+        (self.run_dir / 'learn/result.json').unlink()
+        actions = ('printf "stray\\n" >> "$HATCHWARD_LEARN_DOCS_DIR/README.md"; '
+                   'printf "new\\n" > "$HATCHWARD_LEARN_DOCS_DIR/x"\n' + self.meanwhile('printf x > x'))
+        code, result = self.learn(actions=actions)
+        self.assertEqual(result['docs'], {'state': 'pushed'})
+        show = lambda path: git('--git-dir', str(self.f.vault), 'show', f'hatchward/lessons:{path}', env=self.f.env)
+        self.assertIn('Second.', show('hatchward/lessons/p1/build.md'))
+        self.assertEqual((show('README.md'), show('x')), ('vault\n', 'x'))
 
     def test_a_review_branch_that_changed_the_same_lessons_meanwhile_is_push_failed(self):
         self.learn(actions='printf "First.\\n" >> "$HATCHWARD_LESSONS_FILE"')
