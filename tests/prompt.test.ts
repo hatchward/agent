@@ -547,7 +547,7 @@ test("agent_resolve_prompt says nothing about workflows when the run works no st
   expect(r.stdout).toEndWith(FILES_SECTION);
 });
 
-test("agent_resolve_prompt renders the stage, its role text, the earlier stages and how to finish, in that order", async () => {
+test("agent_resolve_prompt renders the stage, its role text and the earlier stages after the task, and how to finish last", async () => {
   const r = await promptWithRoles(workflowManifest(WORKFLOW), {
     developer: "Run the developer's skill.\n",
   });
@@ -561,8 +561,8 @@ test("agent_resolve_prompt renders the stage, its role text, the earlier stages 
   expect(task).toBeGreaterThan(-1);
   expect(task).toBeLessThan(stage);
   expect(stage).toBeLessThan(history);
-  expect(history).toBeLessThan(finish);
-  expect(finish).toBeLessThan(files);
+  expect(history).toBeLessThan(files);
+  expect(files).toBeLessThan(finish);
   expect(r.stdout.slice(stage, history)).toBe(
     [
       STAGE_HEADING,
@@ -574,7 +574,7 @@ test("agent_resolve_prompt renders the stage, its role text, the earlier stages 
       "",
     ].join("\n"),
   );
-  expect(r.stdout.slice(history, finish)).toBe(
+  expect(r.stdout.slice(history, files)).toBe(
     [
       HISTORY_HEADING,
       "",
@@ -603,7 +603,14 @@ test("agent_resolve_prompt renders the stage, its role text, the earlier stages 
       "",
     ].join("\n"),
   );
-  const how = r.stdout.slice(finish, files);
+  const how = r.stdout.slice(finish);
+  expect(how).toEndWith(
+    "- Never merge a pull request and never move the board item yourself: Hatchward moves it from your outcome.\n",
+  );
+  expect(how).toContain(
+    "The summary (up to 4,000 characters) may be posted on the board item, depending on the project's settings, and is passed to later stages.",
+  );
+  expect(how).not.toContain("is posted on the board item");
   expect(how).toContain(
     "Work on the branch `hatchward/t-4f1c9e2a`. Before you change anything, check whether it already exists",
   );
@@ -641,17 +648,20 @@ test("agent_resolve_prompt leaves out the earlier stages when there are none, an
   expect(r.stdout).toContain(FINISH_HEADING);
 });
 
-test("agent_resolve_prompt puts the workflow sections before the questions sections", async () => {
+test("agent_resolve_prompt puts the stage before the questions sections and how to finish after them and the files section", async () => {
   const r = await promptWithRoles(
     workflowManifest(WORKFLOW, { questions: {} }),
     { developer: "Role.\n" },
   );
   expect(r.code).toBe(0);
-  const finish = r.stdout.indexOf(FINISH_HEADING);
+  const stage = r.stdout.indexOf(STAGE_HEADING);
   const ask = r.stdout.indexOf(ASK_HEADING);
-  expect(finish).toBeGreaterThan(-1);
-  expect(finish).toBeLessThan(ask);
-  expect(ask).toBeLessThan(r.stdout.indexOf("## Files to leave alone"));
+  const files = r.stdout.indexOf("## Files to leave alone");
+  const finish = r.stdout.indexOf(FINISH_HEADING);
+  expect(stage).toBeGreaterThan(-1);
+  expect(stage).toBeLessThan(ask);
+  expect(ask).toBeLessThan(files);
+  expect(files).toBeLessThan(finish);
 });
 
 test("agent_resolve_prompt appends the workflow sections to an AGENT_PROMPT or AGENT_PROMPT_FILE override too", async () => {
@@ -662,8 +672,11 @@ test("agent_resolve_prompt appends the workflow sections to an AGENT_PROMPT or A
   );
   expect(env.code).toBe(0);
   expect(env.stdout).toStartWith(`From env\n\n${STAGE_HEADING}\n`);
-  expect(env.stdout).toContain(FINISH_HEADING);
-  expect(env.stdout).toEndWith(FILES_SECTION);
+  expect(env.stdout).toContain(FILES_SECTION);
+  expect(env.stdout.indexOf(FILES_SECTION)).toBeLessThan(
+    env.stdout.indexOf(FINISH_HEADING),
+  );
+  expect(env.stdout).toEndWith("Hatchward moves it from your outcome.\n");
   const f = await fixture();
   await Bun.write(join(f.runDir, "manifest.json"), workflowManifest(WORKFLOW));
   const file = join(f.work, "prompt.txt");
@@ -676,7 +689,10 @@ test("agent_resolve_prompt appends the workflow sections to an AGENT_PROMPT or A
   );
   expect(fromFile.code).toBe(0);
   expect(fromFile.stdout).toStartWith(`From file\n\n${STAGE_HEADING}\n`);
-  expect(fromFile.stdout).toContain(FINISH_HEADING);
+  expect(fromFile.stdout.indexOf(FILES_SECTION)).toBeLessThan(
+    fromFile.stdout.indexOf(FINISH_HEADING),
+  );
+  expect(fromFile.stdout).toEndWith("Hatchward moves it from your outcome.\n");
 });
 
 test("agent_resolve_prompt still renders the stage when the image has no text for its role", async () => {
