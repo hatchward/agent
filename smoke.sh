@@ -831,7 +831,7 @@ pass "firewall refresher: root-owned, unkillable by the agent, allowlist intact"
 # socket, with the manifest's IDs, from the agent user, in the runner's launch
 # shape (--network none, the manifest on stdin).
 labels="$(docker image inspect "$claude" --format '{{index .Config.Labels "org.hatchward.agent.features"}}')"
-[ "$labels" = "declared-env,endpoints,ssh-client,stream-output,questions,workflow-outcome" ] ||
+[ "$labels" = "declared-env,endpoints,ssh-client,stream-output,questions,workflow-outcome,workflow-learn" ] ||
   fail "claude features label: $labels"
 labels="$(docker image inspect "$base" --format '{{index .Config.Labels "org.hatchward.agent.features"}}')"
 case ",$labels," in *,questions,*) fail "the base image declares questions: $labels";; esac
@@ -966,5 +966,83 @@ contains "$out" "exclude: /tmp/" "tmp/ excluded"
 contains "$out" "status=[]" "nothing the image wrote shows for a commit"
 contains "$out" "uid=1000" "ran as the agent"
 pass "workflow stages: workflow-outcome on the Claude image only, prompt sections, hatchward-outcome, riprap offline, guardrails, answers"
+
+# 14. The learn step (core's workflow stages spec §6.3): hatchward-stop ends
+# the agent's whole session as the agent user, and the real hatchward-learn
+# runs the real agent-learn (a stand-in claude) against local bare
+# repositories standing in for github.com and a stand-in gh, with the network
+# off. The code change lands as one commit on the try's learn branch, minus
+# CLAUDE.md, with its own pull request; only the lessons file reaches
+# hatchward/lessons; result.json has the contract's shape.
+# shellcheck disable=SC2016 # the probe runs inside the container, which expands it
+learn_probe='
+set -e
+run=/run/hatchward
+mkdir -p $run/workload $run/learn /srv/github/acme /workspace
+printf "{\"proxyUrl\":\"\",\"env\":{\"ANTHROPIC_API_KEY\":\"sk-smoke\"}}" > $run/config.json
+printf "{\"assignmentId\":\"10000000-0000-4000-8000-000000000001\",\"agent\":{\"prompt\":\"Build it.\"}}" > $run/workload/manifest.json
+ln -s workload/manifest.json $run/manifest.json
+ln -s workload/agent.sid $run/agent.sid
+chown 1000:1000 $run/workload $run/learn /workspace
+touch $run/ready
+# hatchward-stop: a session of two, one ignoring SIGTERM, ended with SIGKILL.
+setpriv --reuid=1000 --regid=1000 --clear-groups setsid sh -c "echo \$\$ > $run/workload/agent.sid; trap \"\" TERM; sleep 600 & exec sleep 600" &
+sleep 1
+sid=$(cat $run/agent.sid)
+hatchward-stop && echo "stop-exit=0"
+ps -eo sess= | grep -qw "$sid" && echo "session-left" || echo "session-gone"
+# Stand-ins for github.com: bare repositories the agent user may push to.
+export HOME=/root GIT_CONFIG_NOSYSTEM=1
+git config --global init.defaultBranch main
+for name in shop vault; do
+  git init -q /tmp/src-$name && printf "%s\n" "$name" > /tmp/src-$name/README.md
+  git -C /tmp/src-$name add . && git -C /tmp/src-$name -c user.name=t -c user.email=t@t commit -qm base
+  git clone -q --bare /tmp/src-$name /srv/github/acme/$name.git
+done
+chown -R 1000:1000 /srv/github
+cat > /usr/local/bin/gh <<"EOF"
+#!/bin/sh
+echo "gh $*" >> /tmp/gh.log
+printf "{\"html_url\":\"https://github.com/acme/shop/pull/13\"}"
+EOF
+cat > /tmp/fake-claude <<"EOF"
+#!/bin/sh
+echo "claude-argv=$*"
+cd "$HATCHWARD_LEARN_CODE_DIR"
+printf "fix\n" > fix.txt; printf "rules\n" > CLAUDE.md
+printf "Fixed it.\n" > "$HATCHWARD_LEARN_PR_BODY"
+printf "Run the linter first.\n" >> "$HATCHWARD_LESSONS_FILE"
+EOF
+chmod 755 /usr/local/bin/gh /tmp/fake-claude
+# Root here has no CAP_DAC_OVERRIDE, so the agent user writes its own home.
+setpriv --reuid=1000 --regid=1000 --clear-groups sh -c "mkdir -p /home/agent/.local/bin /home/agent/.claude/projects/-workspace &&
+  ln -sf /tmp/fake-claude /home/agent/.local/bin/claude && touch /home/agent/.claude/projects/-workspace/run.jsonl"
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.file:///srv/github/.insteadOf GIT_CONFIG_VALUE_0=https://github.com/
+printf "Look back at this run.\n" | hatchward-learn --stage Build --outcome done --project Shop \
+  --repo acme/shop --base main --learn-branch hatchward/learn/t-4f1c9e2a-10000000 --pr-title "Learn from Build" \
+  --ticket-url https://github.com/orgs/acme/projects/1 --run-url https://hatchward.example/runs/1 \
+  --docs-repo acme/vault --docs-branch main --docs-file hatchward/lessons/p1/build.md && echo "learn-exit=0"
+echo "result=$(cat $run/learn/result.json)"
+echo "code-files=$(git --git-dir /srv/github/acme/shop.git diff --name-only main hatchward/learn/t-4f1c9e2a-10000000 | tr "\n" " ")"
+echo "code-subject=$(git --git-dir /srv/github/acme/shop.git log -1 --format=%s hatchward/learn/t-4f1c9e2a-10000000)"
+echo "lessons=$(git --git-dir /srv/github/acme/vault.git show hatchward/lessons:hatchward/lessons/p1/build.md | tr "\n" "|")"
+echo "docs-files=$(git --git-dir /srv/github/acme/vault.git diff --name-only main hatchward/lessons | tr "\n" " ")"
+grep -c "api --method POST repos/acme/shop/pulls" /tmp/gh.log | sed "s/^/pr-requests=/"
+rm /usr/local/bin/agent-learn
+printf "x\n" | hatchward-learn --stage Build --outcome done || echo "no-agent-exit=$?"'
+out="$(docker run --rm -i "${CAPS[@]}" --network none --entrypoint sh "$claude" -c "$learn_probe" < /dev/null 2>"$last_stderr")"
+printf '%s\n' "$out" | sed 's/^/smoke:   /'
+contains "$out" "stop-exit=0" "hatchward-stop finished"
+contains "$out" "session-gone" "hatchward-stop ended the whole session"
+contains "$out" "learn-exit=0" "hatchward-learn finished"
+contains "$out" "claude-argv=--dangerously-skip-permissions -p --output-format json --max-turns 200 --continue --add-dir /tmp/hatchward-learn/code --add-dir /tmp/hatchward-learn/docs" "agent-learn resumes the run's session with both checkouts"
+contains "$out" 'result={"code":{"state":"pr_opened","pullRequestUrl":"https://github.com/acme/shop/pull/13","droppedPaths":["CLAUDE.md"]},"docs":{"state":"pushed"}}' "result.json"
+contains "$out" "code-files=fix.txt " "the code commit leaves CLAUDE.md out"
+contains "$out" "code-subject=Learn from Build (Hatchward)" "the code commit's message"
+contains "$out" 'lessons=---|project: Shop|stage: Build|---|Run the linter first.|' "the lessons file with its front matter"
+contains "$out" "docs-files=hatchward/lessons/p1/build.md " "only the lessons file on hatchward/lessons"
+contains "$out" "pr-requests=1" "one pull request opened"
+contains "$out" "no-agent-exit=2" "an image without agent-learn exits 2"
+pass "learn step: hatchward-stop, hatchward-learn with agent-learn, result.json, exit 2 without a learn agent"
 
 echo "smoke: all checks passed"
