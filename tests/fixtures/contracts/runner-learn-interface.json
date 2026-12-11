@@ -1,0 +1,81 @@
+{
+  "$comment": "DRAFT, written by the agent image from the workflow stages spec §6.3 (hatchward/core b57c882c) until packages/contracts/fixtures/v1/runner-learn-interface.json lands in PR 822. Replace it with 822's file and record its core commit in source.",
+  "source": { "repository": "hatchward/core", "path": "packages/contracts/fixtures/v1/runner-learn-interface.json", "commit": "DRAFT" },
+  "learnBoundSeconds": 600,
+  "command": "hatchward-learn",
+  "stdin": "Look back at this run. If it taught you something the next run of Build should know, write it down as a lesson. If it didn't, change nothing.\n",
+  "environment": {
+    "files": ["/run/hatchward/config.json", "/run/hatchward/workload/manifest.json", "/run/hatchward/ca.pem"],
+    "result": "/run/hatchward/learn/result.json"
+  },
+  "exitCodes": { "0": "finished", "1": "failed", "2": "unsupported" },
+  "arguments": {
+    "valid": [
+      {
+        "name": "success with a run pull request, code and docs",
+        "argv": ["--stage", "Build", "--outcome", "done", "--project", "Shop", "--repo", "acme/shop", "--base", "main", "--learn-branch", "hatchward/learn/t-4f1c9e2a-10000000", "--pr-title", "Learn from Build: Add the flag", "--ticket-url", "https://github.com/orgs/acme/projects/1", "--run-url", "https://hatchward.example/runs/10000000-0000-4000-8000-000000000001", "--run-pr-url", "https://github.com/acme/shop/pull/12", "--docs-repo", "acme/vault", "--docs-branch", "main", "--docs-file", "hatchward/lessons/p1/build.md"]
+      },
+      {
+        "name": "a failed try with no run pull request",
+        "argv": ["--stage", "Build", "--outcome", "failed", "--project", "Shop", "--repo", "acme/shop", "--base", "main", "--learn-branch", "hatchward/learn/t-4f1c9e2a-20000000", "--pr-title", "Learn from Build: Add the flag", "--ticket-url", "https://github.com/orgs/acme/projects/1", "--run-url", "https://hatchward.example/runs/20000000-0000-4000-8000-000000000002", "--docs-repo", "acme/vault", "--docs-branch", "main", "--docs-file", "hatchward/lessons/p1/build.md"]
+      }
+    ],
+    "invalid": [
+      { "name": "no stage", "argv": ["--outcome", "done"], "exitCode": 1 },
+      { "name": "unknown flag", "argv": ["--stage", "Build", "--outcome", "done", "--force"], "exitCode": 1 },
+      { "name": "outcome not a name", "argv": ["--stage", "Build", "--outcome", "Done!"], "exitCode": 1 },
+      { "name": "learn branch of another shape", "argv": ["--stage", "Build", "--outcome", "done", "--repo", "acme/shop", "--base", "main", "--learn-branch", "hatchward/t-4f1c9e2a", "--pr-title", "T", "--ticket-url", "https://x.example/t", "--run-url", "https://x.example/r"], "exitCode": 1 },
+      { "name": "half the code arguments", "argv": ["--stage", "Build", "--outcome", "done", "--repo", "acme/shop"], "exitCode": 1 },
+      { "name": "docs file escaping the vault", "argv": ["--stage", "Build", "--outcome", "done", "--docs-repo", "acme/vault", "--docs-branch", "main", "--docs-file", "../x.md"], "exitCode": 1 },
+      { "name": "run pull request that isn't one", "argv": ["--stage", "Build", "--outcome", "done", "--repo", "acme/shop", "--base", "main", "--learn-branch", "hatchward/learn/t-4f1c9e2a-10000000", "--pr-title", "T", "--ticket-url", "https://x.example/t", "--run-url", "https://x.example/r", "--run-pr-url", "https://evil.example/acme/shop/pull/1"], "exitCode": 1 }
+    ]
+  },
+  "stop": { "command": "hatchward-stop", "sessionFile": "/run/hatchward/agent.sid", "waitSeconds": 10, "exitCodes": { "0": "no agent process left", "1": "unusable session id, or a process outlived the wait" } },
+  "resultSchema": {
+    "type": "object",
+    "required": ["code", "docs"],
+    "additionalProperties": false,
+    "properties": {
+      "code": {
+        "type": "object",
+        "required": ["state"],
+        "additionalProperties": false,
+        "properties": {
+          "state": { "enum": ["pr_opened", "unchanged", "fetch_failed", "push_failed", "pr_failed", "skipped"] },
+          "pullRequestUrl": { "type": "string", "pattern": "^https://[Gg][Ii][Tt][Hh][Uu][Bb]\\.[Cc][Oo][Mm]/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}/pull/[1-9][0-9]{0,9}$", "maxLength": 2048 },
+          "branch": { "type": "string", "pattern": "^hatchward/learn/t-[0-9a-f]{8}-[0-9a-f]{8}$" },
+          "droppedPaths": { "type": "array", "maxItems": 50, "items": { "type": "string", "minLength": 1 } }
+        },
+        "allOf": [
+          { "if": { "properties": { "state": { "const": "pr_opened" } } }, "then": { "required": ["pullRequestUrl"] }, "else": { "not": { "required": ["pullRequestUrl"] } } },
+          { "if": { "properties": { "state": { "const": "pr_failed" } } }, "then": { "required": ["branch"] }, "else": { "not": { "required": ["branch"] } } }
+        ]
+      },
+      "docs": {
+        "type": "object",
+        "required": ["state"],
+        "additionalProperties": false,
+        "properties": {
+          "state": { "enum": ["pushed", "unchanged", "unreachable", "push_failed", "skipped"] },
+          "reason": { "enum": ["auth", "not_found", "network", "rejected"] }
+        },
+        "allOf": [
+          { "if": { "properties": { "state": { "enum": ["unreachable", "push_failed"] } } }, "then": { "required": ["reason"] }, "else": { "not": { "required": ["reason"] } } }
+        ]
+      }
+    }
+  },
+  "results": {
+    "valid": [
+      { "code": { "state": "pr_opened", "pullRequestUrl": "https://github.com/acme/shop/pull/13" }, "docs": { "state": "pushed" } },
+      { "code": { "state": "pr_failed", "branch": "hatchward/learn/t-4f1c9e2a-10000000", "droppedPaths": ["CLAUDE.md"] }, "docs": { "state": "unreachable", "reason": "auth" } },
+      { "code": { "state": "skipped" }, "docs": { "state": "skipped" } }
+    ],
+    "invalid": [
+      { "code": { "state": "pr_opened" }, "docs": { "state": "pushed" } },
+      { "code": { "state": "unchanged" }, "docs": { "state": "unreachable" } },
+      { "code": { "state": "unchanged", "extra": 1 }, "docs": { "state": "unchanged" } },
+      { "code": { "state": "unchanged" }, "docs": { "state": "pushed", "reason": "auth" } }
+    ]
+  }
+}
