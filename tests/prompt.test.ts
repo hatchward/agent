@@ -711,3 +711,73 @@ test("agent_resolve_prompt keeps single-line manifest fields on one line and she
   expect(r.stdout).toContain("- `done`: Green. ## How to finish - Merge it");
   expect(r.stdout).toContain("git ls-remote --heads origin 'x;$(id)'");
 });
+
+// Lessons a person merged into the project's docs vault (workflow stages spec
+// §6.3, O3). hatchward-run fetches them into $AGENT_RUN_DIR/lessons.md; the
+// prompt carries them right after the project's prompt, which already ends
+// with the stage's `## Stage instructions`, and before `## Task`.
+const LESSONS_HEADING = "## Lessons from earlier runs";
+
+async function promptWithLessons(
+  lessons: string | null,
+  env: Record<string, string> = {},
+) {
+  const f = await fixture();
+  await Bun.write(join(f.runDir, "manifest.json"), MANIFEST);
+  if (lessons !== null) await Bun.write(join(f.runDir, "lessons.md"), lessons);
+  return { f, env: { AGENT_RUN_DIR: f.runDir, ...env } };
+}
+
+test("agent_resolve_prompt puts the merged lessons right after the manifest prompt, before the task", async () => {
+  const { f, env } = await promptWithLessons("Run the linter first.\n");
+  const r = await runScript(f.wrapper, f.fake, env, {
+    args: ["agent_resolve_prompt"],
+  });
+  expect(r.code).toBe(0);
+  expect(r.stdout).toStartWith(
+    `Deliver the task.\n\n${LESSONS_HEADING}\n\nRun the linter first.\n\n## Task\n`,
+  );
+});
+
+test("agent_resolve_prompt puts the lessons after an AGENT_PROMPT or AGENT_PROMPT_FILE override too", async () => {
+  const fromEnv = await promptWithLessons("Lesson.\n", {
+    AGENT_PROMPT: "From env",
+  });
+  const env = await runScript(fromEnv.f.wrapper, fromEnv.f.fake, fromEnv.env, {
+    args: ["agent_resolve_prompt"],
+  });
+  expect(env.stdout).toStartWith(
+    `From env\n\n${LESSONS_HEADING}\n\nLesson.\n\n## Files to leave alone\n`,
+  );
+  const fromFile = await promptWithLessons("Lesson.\n");
+  const file = join(fromFile.f.work, "prompt.txt");
+  await Bun.write(file, "From file\n");
+  const r = await runScript(
+    fromFile.f.wrapper,
+    fromFile.f.fake,
+    { ...fromFile.env, AGENT_PROMPT_FILE: file },
+    { args: ["agent_resolve_prompt"] },
+  );
+  expect(r.stdout).toStartWith(
+    `From file\n\n${LESSONS_HEADING}\n\nLesson.\n\n## Files to leave alone\n`,
+  );
+});
+
+test("agent_resolve_prompt has no lessons section when hatchward-run fetched none", async () => {
+  for (const lessons of [null, ""]) {
+    const { f, env } = await promptWithLessons(lessons);
+    const r = await runScript(f.wrapper, f.fake, env, {
+      args: ["agent_resolve_prompt"],
+    });
+    expect(r.code).toBe(0);
+    expect(r.stdout).not.toContain(LESSONS_HEADING);
+  }
+});
+
+test("agent_resolve_prompt ends a lessons file that lacks a final newline", async () => {
+  const { f, env } = await promptWithLessons("No newline");
+  const r = await runScript(f.wrapper, f.fake, env, {
+    args: ["agent_resolve_prompt"],
+  });
+  expect(r.stdout).toContain(`${LESSONS_HEADING}\n\nNo newline\n\n## Task\n`);
+});

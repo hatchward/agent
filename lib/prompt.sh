@@ -22,11 +22,13 @@ agent_manifest_file() {
 agent_resolve_prompt() {
   if [ -n "${AGENT_PROMPT:-}" ]; then
     printf '%s\n' "$AGENT_PROMPT"
+    agent_render_lessons
     agent_render_sections
     return 0
   fi
   if [ -n "${AGENT_PROMPT_FILE:-}" ] && [ -r "$AGENT_PROMPT_FILE" ]; then
     cat "$AGENT_PROMPT_FILE"
+    agent_render_lessons
     agent_render_sections
     return 0
   fi
@@ -34,6 +36,7 @@ agent_resolve_prompt() {
   manifest="$(agent_manifest_file)"
   if [ -s "$manifest" ] && jq -e '.agent.prompt | strings | length > 0' "$manifest" >/dev/null 2>&1; then
     jq -r '.agent.prompt' "$manifest"
+    agent_render_lessons
     # The control plane does not render task fields into the prompt template,
     # so the agent would otherwise never see the task it was assigned.
     if jq -e '(.task.fields // []) | length > 0' "$manifest" >/dev/null 2>&1; then
@@ -45,6 +48,19 @@ agent_resolve_prompt() {
   fi
   echo "agent: no prompt — set AGENT_PROMPT, AGENT_PROMPT_FILE, or pass a manifest on stdin" >&2
   return 2
+}
+
+# agent_render_lessons — the lessons a person merged into the project's docs
+# vault, which hatchward-run fetched into $AGENT_RUN_DIR/lessons.md (workflow
+# stages spec §6.3, O3). They follow the project's prompt, which on the
+# manifest path already ends with the stage's `## Stage instructions`. They are
+# instructions, like CLAUDE.md, so they are not quoted.
+agent_render_lessons() {
+  local lessons="$AGENT_RUN_DIR/lessons.md"
+  [ -s "$lessons" ] || return 0
+  printf '\n## Lessons from earlier runs\n\n'
+  cat "$lessons"
+  [ -z "$(tail -c 1 "$lessons")" ] || printf '\n'
 }
 
 # agent_render_sections — the platform sections appended to every prompt

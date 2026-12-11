@@ -175,6 +175,13 @@ class MainTests(unittest.TestCase):
         self.assertEqual(exec_env['HTTPS_PROXY'], PROXY)
         self.assertNotIn('GIT_TERMINAL_PROMPT', exec_env)
 
+    def test_lessons_are_fetched_after_the_clone_and_before_the_agent_starts(self):
+        seen = []
+        with mock.patch.object(module, 'fetch_lessons', lambda manifest, env: seen.append(manifest)):
+            calls = self.run_main({'GH_TOKEN': 'hatchward-proxy-managed'})
+        self.assertEqual(seen, [{'agent': {}}])
+        self.assertEqual(calls[-2], 'session')
+
     def test_output_format_reaches_the_image_command_only_when_configured(self):
         on = self.run_main({'GH_TOKEN': 'hatchward-proxy-managed', 'AGENT_OUTPUT_FORMAT': 'stream-json'})
         self.assertEqual(on[-1][2]['AGENT_OUTPUT_FORMAT'], 'stream-json')
@@ -201,6 +208,115 @@ class MainTests(unittest.TestCase):
         self.assertEqual(clone_env['GH_TOKEN'], 'hatchward-proxy-managed')
         self.assertEqual(clone_env['GIT_TERMINAL_PROMPT'], '0')
         self.assertEqual(clone_env['HOME'], '/home/agent')
+
+
+class LessonsTests(unittest.TestCase):
+    """hatchward-run's lessons fetch, against a local bare repository standing in for the vault."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name).resolve()
+        self.fixture = Fixture(root)
+        self.run = root / 'run'
+        (self.run / 'workload').mkdir(parents=True)
+        patcher = mock.patch.object(module, 'RUN', self.run)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.vault = self.vault_with({'hatchward/lessons/p1/build.md':
+                                      '---\nproject: Shop\nstage: Build\n---\nRun the linter first.\n'})
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def vault_with(self, files, name='vault'):
+        work = self.fixture.root / f'{name}-work'
+        git('init', '-q', str(work), env=self.fixture.env)
+        for path, content in files.items():
+            (work / path).parent.mkdir(parents=True, exist_ok=True)
+            (work / path).write_bytes(content.encode() if isinstance(content, str) else content)
+        git('add', '.', cwd=work, env=self.fixture.env)
+        git('commit', '-qm', 'lessons', cwd=work, env=self.fixture.env)
+        bare = self.fixture.root / f'{name}.git'
+        git('clone', '-q', '--bare', str(work), str(bare), env=self.fixture.env)
+        return bare
+
+    def fetch(self, docs):
+        stderr = io.StringIO()
+        with mock.patch.object(module.sys, 'stderr', stderr):
+            module.fetch_lessons({'workflow': {'learn': {'docs': docs}}}, self.fixture.env)
+        lessons = self.run / 'workload/lessons.md'
+        return (lessons.read_text() if lessons.exists() else None), stderr.getvalue()
+
+    def docs(self, **override):
+        return {'owner': 'fixture', 'name': 'vault', 'branch': 'main', 'file': 'hatchward/lessons/p1/build.md',
+                **override}
+
+    def test_writes_the_merged_lessons_without_their_front_matter(self):
+        lessons, log = self.fetch(self.docs())
+        self.assertEqual(lessons, 'Run the linter first.\n')
+        self.assertEqual(log, '')
+
+    def test_cuts_the_body_at_32_kib_on_a_character_boundary(self):
+        self.vault_with({'l.md': 'é' * 20000}, name='big')
+        lessons, _ = self.fetch(self.docs(name='big', file='l.md'))
+        self.assertLessEqual(len(lessons.encode()), 32 * 1024 + 1)
+        self.assertEqual(set(lessons.strip()), {'é'})
+
+    def test_a_missing_file_means_no_lessons_and_one_log_line(self):
+        lessons, log = self.fetch(self.docs(file='hatchward/lessons/p1/other.md'))
+        self.assertIsNone(lessons)
+        self.assertEqual(log, 'hatchward-run: no lessons: hatchward/lessons/p1/other.md is not on main\n')
+
+    def test_an_unreachable_vault_means_no_lessons_and_names_the_class(self):
+        lessons, log = self.fetch(self.docs(name='absent'))
+        self.assertIsNone(lessons)
+        self.assertRegex(log, r'^hatchward-run: no lessons: the docs vault is unreachable \((not_found|network|rejected)\)\n$')
+
+    def test_a_slow_vault_is_abandoned_at_the_bound(self):
+        def slow(command, **kwargs):
+            raise subprocess.TimeoutExpired(command, kwargs['timeout'])
+
+        with mock.patch.object(module, 'valid_branch', return_value=True), \
+                mock.patch.object(module.subprocess, 'run', slow):
+            lessons, log = self.fetch(self.docs())
+        self.assertIsNone(lessons)
+        self.assertEqual(log, 'hatchward-run: no lessons: the docs vault did not answer within 30 s\n')
+
+    def test_every_git_call_is_bounded_by_what_is_left_of_30_seconds(self):
+        timeouts = []
+        real = subprocess.run
+
+        def spy(command, **kwargs):
+            if command[:2] != ['git', 'check-ref-format']:
+                timeouts.append(kwargs.get('timeout'))
+            return real(command, **kwargs)
+
+        with mock.patch.object(module.subprocess, 'run', spy):
+            self.fetch(self.docs())
+        self.assertEqual(len(timeouts), 3)
+        self.assertTrue(all(t is not None and 0 < t <= 30 for t in timeouts), timeouts)
+
+    def test_invalid_fields_fetch_nothing(self):
+        for bad in ({'owner': 'a/b'}, {'name': ''}, {'branch': 'a..b'}, {'branch': 'x\ny'},
+                    {'file': '../secrets'}, {'file': '/etc/passwd'}, {'file': 'a/./b'}, {'file': 7}):
+            with self.subTest(bad=bad), mock.patch.object(module.subprocess, 'run', wraps=subprocess.run) as run:
+                lessons, log = self.fetch(self.docs(**bad))
+                self.assertIsNone(lessons)
+                self.assertEqual(log, "hatchward-run: no lessons: the manifest's docs vault is invalid\n")
+                self.assertFalse(any(c.args[0][1:2] in (['init'], ['-C']) for c in run.call_args_list))
+
+    def test_no_docs_in_the_manifest_does_nothing(self):
+        for manifest in ({}, {'workflow': {}}, {'workflow': {'learn': {'success': True}}}, {'workflow': None}):
+            with self.subTest(manifest=manifest), mock.patch.object(module.subprocess, 'run') as run:
+                module.fetch_lessons(manifest, self.fixture.env)
+                run.assert_not_called()
+        self.assertFalse((self.run / 'workload/lessons.md').exists())
+
+    def test_an_empty_body_means_no_lessons(self):
+        self.vault_with({'e.md': '---\nstage: Build\n---\n\n'}, name='empty')
+        lessons, log = self.fetch(self.docs(name='empty', file='e.md'))
+        self.assertIsNone(lessons)
+        self.assertEqual(log, 'hatchward-run: no lessons: e.md is empty\n')
 
 
 class SessionTests(unittest.TestCase):
