@@ -30,13 +30,15 @@ docker build -f claude/Dockerfile -t agent:claude .
 in case 9, a MITM proxy standing in for the runner's), plus `openssl` for case 9's
 throwaway CA.
 
-Contract-3 images add the [portable macOS/Linux runtime](docs/portable-runtime.md),
-selected explicitly by the hosted runner. The standard entrypoint documented
+Contract-4 images (v0.11.0 and later) add the [portable macOS/Linux runtime](docs/portable-runtime.md),
+selected explicitly by the hosted runner. Contract 4 is contract 3 with every
+command moved under `/usr/local/bin/agent/` or `/usr/local/bin/hatchward/`; a
+runner that knows only contract 3 refuses these images. The standard entrypoint documented
 below remains available for existing Linux launches.
 
 ## What a run looks like
 
-`tini` → `agent-entrypoint` (root) → `setpriv` drops to `agent` with an empty capability
+`tini` → `agent/entrypoint` (root) → `setpriv` drops to `agent` with an empty capability
 bounding set → the command (`/usr/local/bin/agent/claude` by default, or whatever you pass).
 
 The root phase, in order: apply the firewall; re-own `/workspace` if a `docker cp` or a
@@ -92,12 +94,12 @@ process itself. `--init` is unnecessary; `tini` is the image's entrypoint.
 | `AGENT_FIREWALL_REFRESH` | base | Seconds between allowlist refreshes: the firewall re-resolves its hostnames and adds rules for new public addresses for the life of the run. Default `60`; `0` disables (boot-time resolution only, as before). Ignored in proxy mode and with `AGENT_FIREWALL=0`. |
 | `AGENT_FIREWALL_RULE_CAP` | base | Upper bound on the firewall's address rules; once reached, the refresher adds nothing more and logs one warning. Default `2048`. |
 | `AGENT_VERBOSE` | base | `1` logs the effective egress allowlist, and each address resolved for it, on stderr. |
-| `HATCHWARD_ASSIGNMENT_ACTION_SOCKET` | base | Set by the runner; passed through untouched. Unix-socket bind mounts work on Linux hosts only. `hatchward-ask` posts the agent's question to it, and `hatchward-outcome` a workflow stage's outcome. |
+| `HATCHWARD_ASSIGNMENT_ACTION_SOCKET` | base | Set by the runner; passed through untouched. Unix-socket bind mounts work on Linux hosts only. `hatchward/ask` posts the agent's question to it, and `hatchward/outcome` a workflow stage's outcome. |
 | stdin | base | A non-TTY stdin is saved as `/run/hatchward/manifest.json` (the runner's execution manifest) and detached. The caller must close stdin; a pipe held open blocks the boot. |
 | `AGENT_PROMPT` / `AGENT_PROMPT_FILE` | CLI layer | The prompt, in that order of precedence; else the manifest's `agent.prompt` with its `task.fields` rendered as a `## Task` section. When the manifest carries `workflow` or `questions`, every source gets their sections appended ([workflow](docs/portable-runtime.md#workflow-stages-workflow-outcome), [questions](docs/portable-runtime.md#questions-questions)), and every prompt ends with a `## Files to leave alone` section. |
 | `AGENT_MODEL` | CLI layer | The model; else the manifest's `agent.model`; else the CLI default. Claude passes it as `--model`. |
 | `AGENT_MAX_TURNS` | claude | `--max-turns`, default 200. |
-| `AGENT_OUTPUT_FORMAT` | claude | `json` (default, final result only), `stream-json` (adds `--verbose`; stdout is then only newline-delimited JSON), or `text`. On the portable path the runner sets `stream-json` through `hatchward-configure` to record a transcript, on images whose features include `stream-output` ([docs/portable-runtime.md](docs/portable-runtime.md#stream-output-stream-output)). Otherwise the runner caps combined output at 1 MiB. |
+| `AGENT_OUTPUT_FORMAT` | claude | `json` (default, final result only), `stream-json` (adds `--verbose`; stdout is then only newline-delimited JSON), or `text`. On the portable path the runner sets `stream-json` through `hatchward/configure` to record a transcript, on images whose features include `stream-output` ([docs/portable-runtime.md](docs/portable-runtime.md#stream-output-stream-output)). Otherwise the runner caps combined output at 1 MiB. |
 | `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` (+ `_FILE`) | claude | Model credential; the file form is preferred. Exported only into the exec'd `claude` process. |
 | `AGENT_PROXY_URL` | base (contract 2) | `http://user:token@host:port` of a runner-owned MITM proxy. Set: **proxy mode** — the firewall drops the domain allowlist and locks egress to this one address; `AGENT_CA_FILE` becomes required. |
 | `AGENT_CA_FILE` | base (contract 2) | PEM certificate of the proxy's CA. Required and validated (`openssl x509 -noout`) when `AGENT_PROXY_URL` is set; installed into the system trust store before anything else runs. |
@@ -155,8 +157,8 @@ before this entrypoint runs.
 
 `AGENT_PROXY_URL` set replaces the domain allowlist with a single trusted egress path: a
 runner-owned MITM proxy that injects real credentials on behalf of sentinel values the
-container never resolves into secrets itself. Before `init-firewall` runs at all,
-`agent-entrypoint` validates and trusts `AGENT_CA_FILE`, then exports the same client env
+container never resolves into secrets itself. Before `agent/init-firewall` runs at all,
+`agent/entrypoint` validates and trusts `AGENT_CA_FILE`, then exports the same client env
 vars to every provisioning step (`git`, `gh`) and the final command:
 `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `CURL_CA_BUNDLE`,
 `GIT_SSL_CAINFO`, `REQUESTS_CA_BUNDLE`, `PIP_CERT`, `CARGO_HTTP_CAINFO`, `AWS_CA_BUNDLE`,
@@ -172,7 +174,7 @@ Sentinel handling: the runner hands the container `hatchward-proxy-managed` in p
 real `ANTHROPIC_API_KEY`/`CLAUDE_CODE_OAUTH_TOKEN`/`GH_TOKEN`. `lib/prompt.sh`'s
 `agent_require_proxy_or_secret` (available for a CLI layer to call in place of
 `agent_resolve_secret` when it wants proxy-mode support — `claude/agent/claude.sh` does not
-yet opt in) accepts that exact value only when `init-firewall` has
+yet opt in) accepts that exact value only when `agent/init-firewall` has
 written `$AGENT_RUN_DIR/proxy-mode` — proving a real proxy lockdown actually ran — and
 refuses it (exit 2) otherwise, so a caller cannot pass the sentinel through to a real
 endpoint by accident. Per client: Claude Code and Node's global `fetch` derive
@@ -203,19 +205,19 @@ Hostnames are not resolved only at boot. GitHub's DNS rotates `github.com`,
 `api.github.com` and `codeload.github.com` through addresses that are not in its
 published ranges (Azure-hosted blocks that `api.github.com/meta` does not list), so a
 client can be handed an address no rule covers, and its connection times out. A root
-process, `agent-firewall-refresh`, re-resolves the same hostnames every
+process, `agent/firewall-refresh`, re-resolves the same hostnames every
 `AGENT_FIREWALL_REFRESH` seconds (default 60) and appends an `ACCEPT` rule for each new
 address that passes the same filter. A connection caught in the gap keeps retransmitting
 its SYN and goes through once the rule lands. GitHub's ranges are re-fetched every ten
 ticks with the stored ETag, and a failed or rate-limited fetch keeps the current rules.
 Rules are only added, never removed, up to `AGENT_FIREWALL_RULE_CAP`. Each addition is
-logged (`agent-firewall-refresh: allowed <address> for <host>`). The agent user cannot
+logged (`agent/firewall-refresh: allowed <address> for <host>`). The agent user cannot
 signal the process or run `iptables`.
 
 To see whether the rules in force cover what the allowlist resolves to right now:
 
 ```sh
-docker exec -u root <container> agent-egress-check
+docker exec -u root <container> /usr/local/bin/agent/egress-check
 ```
 
 It prints one `ok`, `UNCOVERED` or `non-public` line per resolved address, and exits `1`
@@ -249,7 +251,7 @@ filtered like any other entry. Hostnames only, space or comma separated. In prox
 A layer image (`<cli>/`) builds `FROM` the base and adds exactly four
 things: `allow-domains.d/<cli>` with the hosts its CLI needs (and, if it needs fixed
 ranges, `allow-ranges.d/<cli>`), an `ENV AGENT_STAGE_VARS`
-line naming its credential variables (keep `GH_TOKEN`), `agent-<cli>.sh` as the CMD, built
+line naming its credential variables (keep `GH_TOKEN`), `<cli>/agent/<cli>.sh` as the CMD (installed at `/usr/local/bin/agent/<cli>`), built
 on `/usr/local/lib/hatchward/prompt.sh` (`agent_require_firewall`, `agent_resolve_prompt`,
 `agent_resolve_model`, `agent_resolve_secret`), and whatever trust or config file its CLI
 needs to run headless. The prompt goes to the CLI on stdin,

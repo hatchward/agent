@@ -57,10 +57,15 @@ image's contract as what runs inside it.
 
 ```
 Dockerfile                   → ghcr.io/hatchward/agent:base
-agent-entrypoint.sh          root phase, then setpriv → agent → exec
-init-firewall.sh             default-DROP + allowlist
-firewall-refresh.sh          → agent-firewall-refresh, keeps the allowlist current
-egress-check.sh              → agent-egress-check, debug: are resolved addresses covered?
+agent/                       → /usr/local/bin/agent/ (the image's own commands)
+  entrypoint.sh              root phase, then setpriv → agent → exec
+  init-firewall.sh           default-DROP + allowlist
+  firewall-refresh.sh        keeps the allowlist current
+  egress-check.sh            debug: are resolved addresses covered?
+hatchward/                   → /usr/local/bin/hatchward/ (commands the agent calls)
+  ask.sh                     one question to the board
+  outcome.sh                 the stage's outcome
+runtime/                     portable runtime; its *.sh go to /usr/local/bin/hatchward/
 lib/firewall.sh              address filter, resolution, CIDR match, meta fetch (shared)
 lib/prompt.sh                prompt / model / secret resolution, firewall guard
 allow-domains.d/base         hosts every layer needs
@@ -71,6 +76,7 @@ claude/
   Dockerfile                 → ghcr.io/hatchward/agent:claude
   agent/claude.sh            default CMD (/usr/local/bin/agent/claude)
   agent/learn.sh             learn agent (/usr/local/bin/agent/learn)
+  hatchward/guardrail.sh     managed hooks (/usr/local/bin/hatchward/guardrail)
   allow-domains.d/claude     api.anthropic.com, claude.ai
 tests/                       bun tests driving the scripts with recording fakes
 .github/workflows/ci.yml     check, build + smoke; publish on v* tags
@@ -80,7 +86,7 @@ tests/                       bun tests driving the scripts with recording fakes
 
 Root phase, in order:
 
-1. `init-firewall`. Nothing below runs with unrestricted egress.
+1. `agent/init-firewall`. Nothing below runs with unrestricted egress.
 2. Ownership: `chown -R agent /workspace` only when the directory or its first entry is
    not agent-owned (a `docker cp` writes root-owned files; a warm agent-owned volume
    costs nothing).
@@ -152,9 +158,9 @@ Gather addresses while egress is open, then lock down. Specifically:
   2026-10-17: `20.250.119.67` for `github.com`, `20.250.119.71` for
   `codeload.github.com`, `20.250.119.72` for `api.github.com`). The resolver caches, so
   the three boot draws are in practice one answer, and when a later answer falls outside
-  every rule, the connection times out. `init-firewall` leaves its allowlist, loaded set
+  every rule, the connection times out. `agent/init-firewall` leaves its allowlist, loaded set
   and iptables binary in `$AGENT_RUN_DIR` (`firewall-domains`, `firewall-seen`,
-  `firewall-iptables`), and `agent-entrypoint` starts `agent-firewall-refresh` from them,
+  `firewall-iptables`), and `agent/entrypoint` starts `agent/firewall-refresh` from them,
   detached and with a scrubbed environment, before the privilege drop. Every
   `AGENT_FIREWALL_REFRESH` seconds (default 60, `0` off) it re-resolves those hostnames
   and appends `-A OUTPUT -d <ip> -j ACCEPT` for each public address no loaded entry
@@ -204,7 +210,7 @@ contribution is entirely defensive, not the injection itself: it trusts the runn
 (so the MITM leaf verifies), routes every client through the proxy (the env vars in
 §4/README), and narrows the firewall to "the proxy and nothing else" so there is no path
 to smuggle the sentinel to a real, non-proxied endpoint. `lib/prompt.sh`'s
-`agent_require_proxy_or_secret` refuses the sentinel unless `init-firewall`'s own
+`agent_require_proxy_or_secret` refuses the sentinel unless `agent/init-firewall`'s own
 `proxy-mode` marker is present, so a caller cannot hand a CLI layer the sentinel string
 without an actual proxy in front of it. What contract 2 does **not** claim: it trusts the
 proxy's allowlist and injection rules (a bug there is out of this image's blast radius to
@@ -241,7 +247,7 @@ user with auto-update disabled. `agent/claude`:
 
 ### What a CLI layer must supply
 
-`allow-domains.d/<cli>`, an `ENV AGENT_STAGE_VARS` line, `agent-<cli>.sh` built on
+`allow-domains.d/<cli>`, an `ENV AGENT_STAGE_VARS` line, `<cli>/agent/<cli>.sh` built on
 `lib/prompt.sh`, and its CLI's headless trust/config write. Codex (`codex/`, `:codex`) is the next
 layer: the Codex CLI is an npm package (node via mise at build time), headless is
 `codex exec --json --sandbox danger-full-access` (its own sandbox cannot run inside an

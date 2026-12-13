@@ -1,6 +1,6 @@
 """ssh ProxyCommand: open an HTTP CONNECT tunnel through $HTTPS_PROXY and relay stdio over it.
 
-Usage: hatchward-connect HOST PORT. Runs as the agent, with no privilege.
+Usage: hatchward/connect HOST PORT. Runs as the agent, with no privilege.
 """
 import base64
 import os
@@ -84,7 +84,7 @@ def write_all(fd, data):
 def main(argv=None, environ=None):
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) != 2:
-        sys.exit('usage: hatchward-connect HOST PORT')
+        sys.exit('usage: hatchward/connect HOST PORT')
     try:
         address, request = connect_request(argv[0], argv[1], proxy_from_env(os.environ if environ is None else environ))
         with socket.create_connection(address, timeout=30) as sock:
@@ -94,7 +94,7 @@ def main(argv=None, environ=None):
                 write_all(1, rest)
             relay(sock)
     except (OSError, ValueError) as error:
-        sys.exit(f'hatchward-connect: {error}')
+        sys.exit(f'hatchward/connect: {error}')
     return 0
 
 

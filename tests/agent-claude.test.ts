@@ -181,7 +181,7 @@ test("a trust file that cannot be updated is a contract error, not a silent skip
   const r = await runScript(script, f.fake, baseEnv(f));
   expect(r.code).toBe(2);
   expect(r.stderr).toContain(
-    "agent-claude: could not write the workspace trust entry to",
+    "agent/claude: could not write the workspace trust entry to",
   );
   expect(await calls(f.fake, "claude")).toHaveLength(0);
 });
@@ -210,7 +210,7 @@ test("refuses to start without a model credential", async () => {
   expect(r.code).toBe(2);
   expect(r.stdout).toBe("");
   expect(r.stderr).toContain(
-    "agent-claude: no model credential — set ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN (or their _FILE forms)",
+    "agent/claude: no model credential — set ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN (or their _FILE forms)",
   );
   expect(await calls(f.fake, "claude")).toHaveLength(0);
 });
@@ -234,7 +234,7 @@ test("refuses to start on an empty workspace", async () => {
   const r = await runScript(script, f.fake, baseEnv(f));
   expect(r.code).toBe(2);
   expect(r.stderr).toContain(
-    "agent-claude: /workspace is empty — pre-clone the workspace or set AGENT_REPO",
+    "agent/claude: /workspace is empty — pre-clone the workspace or set AGENT_REPO",
   );
   expect(await calls(f.fake, "claude")).toHaveLength(0);
 });

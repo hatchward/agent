@@ -63,7 +63,7 @@ cleanup() {
   # (case 9's proxy-ws/claude-proxy-ws/mise-proxy-ws); undo that as root,
   # inside a throwaway container, before the host tries to rm -rf $tmp —
   # otherwise the un-owned .keep files make cleanup itself fail. --entrypoint
-  # bypasses tini/agent-entrypoint (which would drop to the unprivileged
+  # bypasses tini and agent/entrypoint (which would drop to the unprivileged
   # agent user before running our command) so this actually runs as root.
   for ws in "$tmp/proxy-ws" "$tmp/claude-proxy-ws" "$tmp/mise-proxy-ws"; do
     [ -d "$ws" ] || continue
@@ -85,7 +85,7 @@ for cap in CapBnd CapPrm CapEff CapAmb; do
   printf '%s' "$out" | grep -Eq "^$cap:\s+0+$" || fail "$cap is not empty: $(printf '%s' "$out" | grep "^$cap")"
 done
 contains "$out" "NoNewPrivs:	1" "no_new_privs"
-contains "$(cat "$last_stderr")" "init-firewall: default-DROP active" "firewall summary on stderr"
+contains "$(cat "$last_stderr")" "agent/init-firewall: default-DROP active" "firewall summary on stderr"
 pass "runs as agent with no capabilities, no sudo, no_new_privs"
 
 # The portable runtime's fuse2fs is the source-built one: trixie's 1.47.2
@@ -129,7 +129,7 @@ pass "egress policy: host and internet blocked, allowlist reachable"
 code=0
 docker run --rm "$base" true >"$tmp/out4" 2>"$last_stderr" || code=$?
 [ "$code" -ne 0 ] || fail "container started without NET_ADMIN"
-contains "$(cat "$last_stderr")" "init-firewall: FATAL — cannot use iptables" "fail-closed without caps"
+contains "$(cat "$last_stderr")" "agent/init-firewall: FATAL — cannot use iptables" "fail-closed without caps"
 pass "fails closed without NET_ADMIN"
 
 # 5. Default Claude CMD with no credential: contract error, nothing on stdout.
@@ -138,7 +138,7 @@ docker run --rm "${CAPS[@]}" -e AGENT_REPO=octocat/Hello-World -e AGENT_PROMPT=h
   >"$tmp/out5" 2>"$last_stderr" || code=$?
 [ "$code" -eq 2 ] || fail "expected exit 2 without a credential, got $code"
 [ ! -s "$tmp/out5" ] || fail "stdout was not empty: $(cat "$tmp/out5")"
-contains "$(cat "$last_stderr")" "agent-claude: no model credential" "credential guard"
+contains "$(cat "$last_stderr")" "agent/claude: no model credential" "credential guard"
 out="$(docker run --rm "${CAPS[@]}" "$claude" claude --version 2>"$last_stderr")"
 [ -n "$out" ] || fail "claude --version printed nothing"
 pass "claude layer: credential guard and CLI present ($out)"
@@ -791,7 +791,7 @@ docker run -d --name smoke-refresh "${CAPS[@]}" -e AGENT_FIREWALL_REFRESH=2 "$ba
   sleep 6
   printf "uid=%s\n" "$(id -u)"
   # -o: mid-tick, the subshells of the refresher share its command line.
-  pid="$(pgrep -u root -o -xf "bash /usr/local/bin/agent-firewall-refresh")"
+  pid="$(pgrep -u root -o -xf "bash /usr/local/bin/agent/firewall-refresh")"
   [ -n "$pid" ] && echo refresher-running || echo NO_REFRESHER
   printf "refresher_ppid=%s\n" "$(ps -o ppid= -p "$pid" | tr -d " ")"
   kill "$pid" 2>/dev/null && echo KILLED || echo kill-refused
@@ -808,7 +808,7 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 code=0
-check="$(docker exec -u root smoke-refresh agent-egress-check 2>&1)" || code=$?
+check="$(docker exec -u root smoke-refresh /usr/local/bin/agent/egress-check 2>&1)" || code=$?
 out="$(docker logs smoke-refresh 2>"$last_stderr")"
 docker rm -f smoke-refresh >/dev/null
 contains "$out" "uid=1000" "checks ran as the agent"
@@ -820,14 +820,14 @@ contains "$out" "iptables-refused" "agent cannot run iptables"
 contains "$out" "refresher-alive" "refresher survives the agent's attempts"
 contains "$out" "example-blocked" "example.com still blocked after refresh ticks"
 contains "$out" "github-ok" "api.github.com reachable"
-contains "$(cat "$last_stderr")" "agent-firewall-refresh: refreshing every 2s" "refresher start line"
-[ "$code" -le 1 ] || fail "agent-egress-check exited $code: $check"
-contains "$check" "ok	github.com" "agent-egress-check reports coverage"
+contains "$(cat "$last_stderr")" "agent/firewall-refresh: refreshing every 2s" "refresher start line"
+[ "$code" -le 1 ] || fail "agent/egress-check exited $code: $check"
+contains "$check" "ok	github.com" "agent/egress-check reports coverage"
 pass "firewall refresher: root-owned, unkillable by the agent, allowlist intact"
 
 # 12. Questions (core's AG-UI stage 3 spec §4.3): the Claude image declares the
 # feature, its prompt carries an offered run's questions sections, and the real
-# hatchward-ask posts one `ask` request to a stand-in for the runner's action
+# hatchward/ask posts one `ask` request to a stand-in for the runner's action
 # socket, with the manifest's IDs, from the agent user, in the runner's launch
 # shape (--network none, the manifest on stdin).
 labels="$(docker image inspect "$claude" --format '{{index .Config.Labels "org.hatchward.agent.features"}}')"
@@ -858,7 +858,7 @@ EOF
 while [ ! -e /tmp/ready ]; do sleep 0.1; done
 . /usr/local/lib/hatchward/prompt.sh
 agent_resolve_prompt | grep -E "^(## |### |> )"
-HATCHWARD_ASSIGNMENT_ACTION_SOCKET=/tmp/actions.sock hatchward-ask "Staging or prod?"
+HATCHWARD_ASSIGNMENT_ACTION_SOCKET=/tmp/actions.sock /usr/local/bin/hatchward/ask "Staging or prod?"
 wait
 printf "uid=%s\n" "$(id -u)"'
 docker create -i --name smoke-questions "${CAPS[@]}" --network none "$claude" sh -c "$ask_probe" >/dev/null
@@ -868,15 +868,15 @@ contains "$out" "## Answer to an earlier question" "answer section in the prompt
 contains "$out" "### Reply 1, from GitHub user @octocat at 2026-12-07T10:00:00Z" "reply attributed to the login"
 contains "$out" "> Use staging." "reply quoted"
 contains "$out" "## Asking a question" "ask section in the prompt"
-contains "$out" "Question sent." "hatchward-ask succeeded"
+contains "$out" "Question sent." "hatchward/ask succeeded"
 contains "$out" 'request=/v1/actions {"action": "ask", "assignmentId": "10000000-0000-4000-8000-000000000001", "contractVersion": "1", "externalTaskId": "50000000-0000-4000-8000-000000000001", "input": {"question": "Staging or prod?"}, "operationId": "' "ask request shape"
 contains "$out" "uid=1000" "asked as the agent"
-pass "questions: feature declared on the Claude image only, prompt sections, hatchward-ask posts one ask"
+pass "questions: feature declared on the Claude image only, prompt sections, hatchward/ask posts one ask"
 
 # 13. Workflow stages (core's workflow stages spec §6.1, §6.2): the Claude
 # image alone declares workflow-outcome; a workflow manifest's prompt carries
 # the stage, its role text, the earlier stages and how to finish, and every
-# prompt ends with the files section; the real hatchward-outcome posts one
+# prompt ends with the files section; the real hatchward/outcome posts one
 # `outcome` request and refuses, on a dry run, a request whose encoding is over
 # the runner's 64 KiB though every field is within its limit; riprap is
 # installed and readable offline; the managed guardrails block for real; and
@@ -909,14 +909,14 @@ server.handle_request()
 EOF
 while [ ! -e /tmp/ready ]; do sleep 0.1; done
 . /usr/local/lib/hatchward/prompt.sh
-agent_resolve_prompt | grep -E "^(## |### |> |You are this task|      hatchward-outcome)"
+agent_resolve_prompt | grep -E "^(## |### |> |You are this task|      /usr/local/bin/hatchward/outcome)"
 # 17,000 ducks: within the 49,152-character details limit, 68,000 UTF-8 bytes.
 python3 -c "open(\"/tmp/plan.md\", \"w\").write(\"\U0001F986\" * 17000)"
 set +e
-HATCHWARD_OUTCOME_DRY_RUN=1 hatchward-outcome done --summary "Plan." --details-file /tmp/plan.md 2>&1
+HATCHWARD_OUTCOME_DRY_RUN=1 /usr/local/bin/hatchward/outcome done --summary "Plan." --details-file /tmp/plan.md 2>&1
 printf "dry-run-exit=%s\n" "$?"
 set -e
-HATCHWARD_ASSIGNMENT_ACTION_SOCKET=/tmp/actions.sock hatchward-outcome done --summary "Opened the PR." --pr https://github.com/hatchward/agent/pull/1
+HATCHWARD_ASSIGNMENT_ACTION_SOCKET=/tmp/actions.sock /usr/local/bin/hatchward/outcome done --summary "Opened the PR." --pr https://github.com/hatchward/agent/pull/1
 wait
 # riprap, offline: the plugin is installed for this user and its skills read
 # from the local marketplace; a fetch would fail here, with no network.
@@ -927,10 +927,10 @@ jq -r "to_entries[] | \"marketplace=\(.key) source=\(.value.source.source):\(.va
 printf "managed-keys=%s\n" "$(jq -c "keys" /etc/claude-code/managed-settings.json)"
 set +e
 printf "%s" "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"gh pr merge 1 --squash\"},\"cwd\":\"/workspace\"}" |
-  CLAUDE_PROJECT_DIR=/workspace hatchward-guardrail block-unreviewed-merge >/dev/null 2>&1
+  CLAUDE_PROJECT_DIR=/workspace /usr/local/bin/hatchward/guardrail block-unreviewed-merge >/dev/null 2>&1
 printf "merge-guard-exit=%s\n" "$?"
 printf "%s" "{\"tool_name\":\"Read\",\"tool_input\":{\"file_path\":\"/workspace/.env\"},\"cwd\":\"/workspace\"}" |
-  CLAUDE_PROJECT_DIR=/workspace hatchward-guardrail lint-secrets >/dev/null 2>&1
+  CLAUDE_PROJECT_DIR=/workspace /usr/local/bin/hatchward/guardrail lint-secrets >/dev/null 2>&1
 printf "secrets-guard-exit=%s\n" "$?"
 git init -q -b main /tmp/ws && git -C /tmp/ws commit -q --allow-empty -m init
 AGENT_WORKSPACE=/tmp/ws CLAUDE_PROJECT_DIR=/tmp/ws AGENT_UNSAFE_NO_FIREWALL=1 /usr/local/bin/agent/claude >/dev/null 2>&1
@@ -952,7 +952,7 @@ contains "$out" "## How to finish" "how to finish in the prompt"
 contains "$out" "## Files to leave alone" "files section in the prompt"
 contains "$out" "the runner accepts at most 65536. Cut at least" "oversized request refused with the cut"
 contains "$out" "dry-run-exit=2" "oversized dry run exits 2"
-contains "$out" "Outcome reported: done." "hatchward-outcome succeeded"
+contains "$out" "Outcome reported: done." "hatchward/outcome succeeded"
 contains "$out" 'request=/v1/actions {"action": "outcome", "assignmentId": "10000000-0000-4000-8000-000000000001", "contractVersion": "1", "externalTaskId": "50000000-0000-4000-8000-000000000001", "input": {"outcome": "done", "pullRequestUrl": "https://github.com/hatchward/agent/pull/1", "summary": "Opened the PR."}, "operationId": "' "outcome request shape"
 contains "$out" "riprap@influpert" "riprap plugin installed"
 contains "$out" "marketplace=influpert source=directory:/opt/riprap" "riprap from the local marketplace"
@@ -965,10 +965,10 @@ contains "$out" "exclude: /.riprap/instructions/riprap-skills.md" "answers file 
 contains "$out" "exclude: /tmp/" "tmp/ excluded"
 contains "$out" "status=[]" "nothing the image wrote shows for a commit"
 contains "$out" "uid=1000" "ran as the agent"
-pass "workflow stages: workflow-outcome on the Claude image only, prompt sections, hatchward-outcome, riprap offline, guardrails, answers"
+pass "workflow stages: workflow-outcome on the Claude image only, prompt sections, hatchward/outcome, riprap offline, guardrails, answers"
 
-# 14. The learn step (core's workflow stages spec §6.3): hatchward-stop ends
-# the agent's whole session as the agent user, and the real hatchward-learn
+# 14. The learn step (core's workflow stages spec §6.3): hatchward/stop ends
+# the agent's whole session as the agent user, and the real hatchward/learn
 # runs the real agent/learn (a stand-in claude) against local bare
 # repositories standing in for github.com and a stand-in gh, with the network
 # off. The code change lands as one commit on the try's learn branch, minus
@@ -985,11 +985,11 @@ ln -s workload/manifest.json $run/manifest.json
 ln -s workload/agent.sid $run/agent.sid
 chown 1000:1000 $run/workload $run/learn /workspace
 touch $run/ready
-# hatchward-stop: a session of two, one ignoring SIGTERM, ended with SIGKILL.
+# hatchward/stop: a session of two, one ignoring SIGTERM, ended with SIGKILL.
 setpriv --reuid=1000 --regid=1000 --clear-groups setsid sh -c "echo \$\$ > $run/workload/agent.sid; trap \"\" TERM; sleep 600 & exec sleep 600" &
 sleep 1
 sid=$(cat $run/agent.sid)
-hatchward-stop && echo "stop-exit=0"
+/usr/local/bin/hatchward/stop && echo "stop-exit=0"
 ps -eo sess= | grep -qw "$sid" && echo "session-left" || echo "session-gone"
 # Stand-ins for github.com: bare repositories the agent user may push to.
 export HOME=/root GIT_CONFIG_NOSYSTEM=1
@@ -1018,7 +1018,7 @@ chmod 755 /usr/local/bin/gh /tmp/fake-claude
 setpriv --reuid=1000 --regid=1000 --clear-groups sh -c "mkdir -p /home/agent/.local/bin /home/agent/.claude/projects/-workspace &&
   ln -sf /tmp/fake-claude /home/agent/.local/bin/claude && touch /home/agent/.claude/projects/-workspace/run.jsonl"
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.file:///srv/github/.insteadOf GIT_CONFIG_VALUE_0=https://github.com/
-printf "Look back at this run.\n" | hatchward-learn --stage Build --outcome done --project Shop \
+printf "Look back at this run.\n" | /usr/local/bin/hatchward/learn --stage Build --outcome done --project Shop \
   --repo acme/shop --base main --learn-branch hatchward/learn/t-4f1c9e2a-10000000 --pr-title "Learn from Build" \
   --ticket-url https://github.com/orgs/acme/projects/1 --run-url https://hatchward.example/runs/1 \
   --docs-repo acme/vault --docs-branch main --docs-file hatchward/lessons/p1/build.md && echo "learn-exit=0"
@@ -1029,12 +1029,12 @@ echo "lessons=$(git --git-dir /srv/github/acme/vault.git show hatchward/lessons:
 echo "docs-files=$(git --git-dir /srv/github/acme/vault.git diff --name-only main hatchward/lessons | tr "\n" " ")"
 grep -c "api --method POST repos/acme/shop/pulls" /tmp/gh.log | sed "s/^/pr-requests=/"
 rm /usr/local/bin/agent/learn
-printf "x\n" | hatchward-learn --stage Build --outcome done || echo "no-agent-exit=$?"'
+printf "x\n" | /usr/local/bin/hatchward/learn --stage Build --outcome done || echo "no-agent-exit=$?"'
 out="$(docker run --rm -i "${CAPS[@]}" --network none --entrypoint sh "$claude" -c "$learn_probe" < /dev/null 2>"$last_stderr")"
 printf '%s\n' "$out" | sed 's/^/smoke:   /'
-contains "$out" "stop-exit=0" "hatchward-stop finished"
-contains "$out" "session-gone" "hatchward-stop ended the whole session"
-contains "$out" "learn-exit=0" "hatchward-learn finished"
+contains "$out" "stop-exit=0" "hatchward/stop finished"
+contains "$out" "session-gone" "hatchward/stop ended the whole session"
+contains "$out" "learn-exit=0" "hatchward/learn finished"
 contains "$out" "claude-argv=--dangerously-skip-permissions -p --output-format json --max-turns 200 --continue --add-dir /tmp/hatchward-learn/code --add-dir /tmp/hatchward-learn/docs" "agent/learn resumes the run's session with both checkouts"
 contains "$out" 'result={"code":{"state":"pr_opened","pullRequestUrl":"https://github.com/acme/shop/pull/13","droppedPaths":["CLAUDE.md"]},"docs":{"state":"pushed"}}' "result.json"
 contains "$out" "code-files=fix.txt " "the code commit leaves CLAUDE.md out"
@@ -1043,6 +1043,6 @@ contains "$out" 'lessons=---|project: Shop|stage: Build|---|Run the linter first
 contains "$out" "docs-files=hatchward/lessons/p1/build.md " "only the lessons file on hatchward/lessons"
 contains "$out" "pr-requests=1" "one pull request opened"
 contains "$out" "no-agent-exit=2" "an image without agent/learn exits 2"
-pass "learn step: hatchward-stop, hatchward-learn with agent/learn, result.json, exit 2 without a learn agent"
+pass "learn step: hatchward/stop, hatchward/learn with agent/learn, result.json, exit 2 without a learn agent"
 
 echo "smoke: all checks passed"

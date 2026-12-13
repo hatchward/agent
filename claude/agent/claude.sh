@@ -2,7 +2,7 @@
 # Default CMD of ghcr.io/hatchward/agent:claude — run one headless Claude Code
 # session against /workspace and exit with its status.
 #
-# agent-entrypoint has already applied the firewall, provisioned the workspace,
+# agent/entrypoint has already applied the firewall, provisioned the workspace,
 # staged secrets as files and dropped privileges: this runs as the agent user.
 # It resolves the prompt, model and credential through lib/prompt.sh (env,
 # *_FILE, or the runner's manifest), pre-trusts the workspace so the repo's
@@ -19,7 +19,7 @@ AGENT_WORKSPACE="${AGENT_WORKSPACE:-/workspace}"
 # shellcheck disable=SC1091 # resolved at runtime from AGENT_LIB_DIR
 . "$AGENT_LIB_DIR/prompt.sh"
 
-fatal() { echo "agent-claude: $*" >&2; exit 2; }
+fatal() { echo "agent/claude: $*" >&2; exit 2; }
 
 agent_require_firewall || exit $?
 
@@ -126,10 +126,10 @@ EOF
 }
 # Not a reason to fail the run: without the file riprap still works, and the
 # prompt's files section keeps its writes out of the commit.
-write_riprap_answers || echo "agent-claude: could not write riprap's answers file; continuing without it" >&2
+write_riprap_answers || echo "agent/claude: could not write riprap's answers file; continuing without it" >&2
 
 # The guardrails the repository runs itself (workflow stages spec §6.2):
-# hatchward-guardrail skips the image's copy of these, because the riprap
+# hatchward/guardrail skips the image's copy of these, because the riprap
 # plugin runs the repository's. Decided once, here, before the agent starts,
 # so a script the agent writes during the run can't switch one off: the agent
 # can't change the environment claude and its hooks inherit.

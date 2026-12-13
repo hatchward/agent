@@ -128,7 +128,7 @@ class CloneTests(unittest.TestCase):
 
 
 class MainTests(unittest.TestCase):
-    """hatchward-run's own sequence, with git and exec replaced by recorders."""
+    """hatchward/run's own sequence, with git and exec replaced by recorders."""
 
     def run_main(self, env):
         with tempfile.TemporaryDirectory() as tmp:
@@ -213,7 +213,7 @@ class MainTests(unittest.TestCase):
 
 
 class LessonsTests(unittest.TestCase):
-    """hatchward-run's lessons fetch, against a local bare repository standing in for the vault."""
+    """hatchward/run's lessons fetch, against a local bare repository standing in for the vault."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -267,12 +267,12 @@ class LessonsTests(unittest.TestCase):
     def test_a_missing_file_means_no_lessons_and_one_log_line(self):
         lessons, log = self.fetch(self.docs(file='hatchward/lessons/p1/other.md'))
         self.assertIsNone(lessons)
-        self.assertEqual(log, 'hatchward-run: no lessons: hatchward/lessons/p1/other.md is not on main\n')
+        self.assertEqual(log, 'hatchward/run: no lessons: hatchward/lessons/p1/other.md is not on main\n')
 
     def test_an_unreachable_vault_means_no_lessons_and_names_the_class(self):
         lessons, log = self.fetch(self.docs(name='absent'))
         self.assertIsNone(lessons)
-        self.assertRegex(log, r'^hatchward-run: no lessons: the docs vault is unreachable \((not_found|network|rejected)\)\n$')
+        self.assertRegex(log, r'^hatchward/run: no lessons: the docs vault is unreachable \((not_found|network|rejected)\)\n$')
 
     def test_a_slow_vault_is_abandoned_at_the_bound(self):
         def slow(command, **kwargs):
@@ -282,7 +282,7 @@ class LessonsTests(unittest.TestCase):
                 mock.patch.object(module.subprocess, 'run', slow):
             lessons, log = self.fetch(self.docs())
         self.assertIsNone(lessons)
-        self.assertEqual(log, 'hatchward-run: no lessons: the docs vault did not answer within 30 s\n')
+        self.assertEqual(log, 'hatchward/run: no lessons: the docs vault did not answer within 30 s\n')
 
     def test_every_git_call_is_bounded_by_what_is_left_of_30_seconds(self):
         timeouts = []
@@ -304,7 +304,7 @@ class LessonsTests(unittest.TestCase):
             with self.subTest(bad=bad), mock.patch.object(module.subprocess, 'run', wraps=subprocess.run) as run:
                 lessons, log = self.fetch(self.docs(**bad))
                 self.assertIsNone(lessons)
-                self.assertEqual(log, "hatchward-run: no lessons: the manifest's docs vault is invalid\n")
+                self.assertEqual(log, "hatchward/run: no lessons: the manifest's docs vault is invalid\n")
                 self.assertFalse(any(c.args[0][1:2] in (['init'], ['-C']) for c in run.call_args_list))
 
     def test_no_docs_in_the_manifest_does_nothing(self):
@@ -318,11 +318,11 @@ class LessonsTests(unittest.TestCase):
         self.vault_with({'e.md': '---\nstage: Build\n---\n\n'}, name='empty')
         lessons, log = self.fetch(self.docs(name='empty', file='e.md'))
         self.assertIsNone(lessons)
-        self.assertEqual(log, 'hatchward-run: no lessons: e.md is empty\n')
+        self.assertEqual(log, 'hatchward/run: no lessons: e.md is empty\n')
 
 
 class SessionTests(unittest.TestCase):
-    """The agent gets a session of its own, recorded for hatchward-stop."""
+    """The agent gets a session of its own, recorded for hatchward/stop."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -383,8 +383,8 @@ class ExitTests(unittest.TestCase):
     def test_clone_failure_exits_with_its_own_line(self):
         # sys.exit(str) prints the string to stderr and exits with status 1.
         self.assertEqual(self.exit_message(module.CloneError('clone of o/r failed: repository not found')),
-                         'hatchward-run: clone of o/r failed: repository not found')
+                         'hatchward/run: clone of o/r failed: repository not found')
 
     def test_other_failures_stay_generic(self):
         self.assertEqual(self.exit_message(RuntimeError('detail with secret')),
-                         'hatchward-run: workload preparation failed')
+                         'hatchward/run: workload preparation failed')

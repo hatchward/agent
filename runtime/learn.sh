@@ -1,5 +1,5 @@
 #!/bin/sh
-# hatchward-learn: the learn step after a workflow run (learn.py).
+# hatchward/learn: the learn step after a workflow run (learn.py).
 # Never resolve privileged executables through the writable agent home.
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 unset PYTHONPATH PYTHONHOME ENV BASH_ENV

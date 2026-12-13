@@ -5,7 +5,7 @@
 # ownership, capture stdin, stage secrets and provision the repository; then it
 # drops to the unprivileged "agent" user with an empty capability bounding set
 # and execs the command (the CLI layer's CMD, or whatever the caller passed).
-# One root process outlives the drop: agent-firewall-refresh, which keeps the
+# One root process outlives the drop: agent/firewall-refresh, which keeps the
 # egress allowlist current and which the agent user cannot signal.
 #
 # Two provisioning modes:
@@ -44,14 +44,14 @@ AGENT_PATH="$AGENT_HOME/.local/share/mise/shims:$AGENT_HOME/.local/bin:$PATH"
 # $NAME_FILE. CLI layers extend the list with their own credential names.
 AGENT_STAGE_VARS="${AGENT_STAGE_VARS:-GH_TOKEN}"
 
-log() { echo "agent-entrypoint: $*" >&2; }
+log() { echo "agent/entrypoint: $*" >&2; }
 fatal() { log "FATAL — $*"; exit 1; }
 
 # 0. Proxy mode (contract 2): AGENT_PROXY_URL routes every client through a
 # runner-owned MITM proxy instead of the domain allowlist. This must happen
-# before init-firewall — the CA has to be trusted and the client env vars
+# before agent/init-firewall — the CA has to be trusted and the client env vars
 # exported before ANYTHING (including provisioning's own git/gh calls, and
-# init-firewall's own positive canary) makes a TLS connection.
+# agent/init-firewall's own positive canary) makes a TLS connection.
 if [ -n "${AGENT_PROXY_URL:-}" ]; then
   AGENT_CA_TRUST_DIR="${AGENT_CA_TRUST_DIR:-/usr/local/share/ca-certificates}"
   if [ -z "${AGENT_CA_FILE:-}" ] || [ ! -r "$AGENT_CA_FILE" ]; then
@@ -124,11 +124,11 @@ refresh="${AGENT_FIREWALL_REFRESH:-60}"
 case "$refresh" in
   ''|*[!0-9]*) fatal "AGENT_FIREWALL_REFRESH '$refresh' must be a whole number of seconds" ;;
 esac
-init-firewall
+/usr/local/bin/agent/init-firewall
 
 # Keep the allowlist current for the life of the run: a root-owned loop that
 # re-resolves the same hostnames and appends rules for new public addresses.
-# Only when init-firewall left an allowlist in force (its state file), so never
+# Only when agent/init-firewall left an allowlist in force (its state file), so never
 # with AGENT_FIREWALL=0, in proxy mode, or with no egress interface. Launched
 # from a subshell that exits at once, so it is orphaned to tini, which reaps
 # it; the exec'd command, which keeps this PID, never has it as a child. Off
@@ -142,7 +142,7 @@ if [ -f "$AGENT_RUN_DIR/firewall-seen" ] && [ -z "${AGENT_PROXY_URL:-}" ] \
     (setsid env -i PATH="$PATH" AGENT_RUN_DIR="$AGENT_RUN_DIR" AGENT_FIREWALL_REFRESH="$refresh" \
       ${AGENT_LIB_DIR:+AGENT_LIB_DIR="$AGENT_LIB_DIR"} \
       ${AGENT_FIREWALL_RULE_CAP:+AGENT_FIREWALL_RULE_CAP="$AGENT_FIREWALL_RULE_CAP"} \
-      agent-firewall-refresh </dev/null >&2 &)
+      /usr/local/bin/agent/firewall-refresh </dev/null >&2 &)
   fi
 fi
 

@@ -1,6 +1,11 @@
-# Portable runtime (contract 3)
+# Portable runtime (contract 4)
 
-Contract-3 images expose an explicit `/usr/local/bin/hatchward-bootstrap`
+Contract 4 (v0.11.0) is contract 3 with every command under
+`/usr/local/bin/agent/` or `/usr/local/bin/hatchward/` and none at the old
+`/usr/local/bin/hatchward-*` and `agent-*` names. A runner refuses an image
+whose contract it doesn't run.
+
+Contract-4 images expose an explicit `/usr/local/bin/hatchward/bootstrap`
 entrypoint for the hosted runner. The standard image entrypoint still supports
 its existing Linux firewall/provisioning mode. The portable mode requires a
 Linux Docker engine (including the Linux VM provided by Docker Desktop on macOS)
@@ -41,16 +46,16 @@ process exit before the peer can send its response. `/run/hatchward/actions.sock
 public gateway socket; neither that socket nor the proxy supplies unrestricted
 host networking.
 
-After `/run/hatchward/ready` appears, `hatchward-configure` accepts stdin JSON
+After `/run/hatchward/ready` appears, `hatchward/configure` accepts stdin JSON
 `{"ca":"public PEM CA","proxyUrl":"http://hatchward:token@127.0.0.1:3128","env":{}}`.
 Empty CA and proxy enable networkless execution. Credential keys are restricted
 to GitHub/Anthropic credential names and values must be the literal
 `hatchward-proxy-managed`; real provider credentials remain on the host. The
 only other keys are the routed repository and the output format (below), whose
 values are real. It
-creates a bounded CA bundle and protected runtime configuration. `hatchward-import`
+creates a bounded CA bundle and protected runtime configuration. `hatchward/import`
 extracts a stdin tar as the agent, without adopting archive owners or privileged
-modes. `hatchward-run COMMAND...` accepts a JSON execution manifest on stdin,
+modes. `hatchward/run COMMAND...` accepts a JSON execution manifest on stdin,
 prepares agent-owned Git configuration, and executes the inspected image CMD as
 uid 1000 with empty capabilities. The runner removes the assignment container and
 private volume on completion or cancellation. A gateway or FUSE child exit terminates
@@ -60,7 +65,7 @@ adopted workload children are reaped without terminating the assignment.
 ## Declared secrets and companion endpoints (`org.hatchward.agent.features`)
 
 Images labelled `org.hatchward.agent.features="declared-env,endpoints,ssh-client"`
-accept two more `hatchward-configure` keys. Every other key is still rejected.
+accept two more `hatchward/configure` keys. Every other key is still rejected.
 
 - **`declaredEnv`** (`declared-env`): a list of at most 16 `{"name", "sentinel"}`
   entries. `sentinel` is the declared secret's own sentinel,
@@ -89,21 +94,21 @@ accept two more `hatchward-configure` keys. Every other key is still rejected.
     `{"host", "port", "hostKeys"}` with a lowercase hostname, a port 1–65535 and 1–8
     pinned OpenSSH public keys.
 
-With endpoints, `hatchward-configure` (uid 0, no capabilities) writes, into the
+With endpoints, `hatchward/configure` (uid 0, no capabilities) writes, into the
 root-owned `/run/hatchward`:
 
 - `endpoints.json` (`0444`): `{"endpoints": [{"index", "name", "unix" | "tcp" + "address"}]}`;
 - for each Unix endpoint, a symlink `/run/hatchward/NAME.sock` →
   `/run/hatchward/gateway/NAME.sock`;
 - with `sshHosts`, `ssh_config` and `known_hosts` (`0444`). Each host gets
-  `ProxyCommand /usr/local/bin/hatchward-connect %h %p`, `UserKnownHostsFile
+  `ProxyCommand /usr/local/bin/hatchward/connect %h %p`, `UserKnownHostsFile
   /run/hatchward/known_hosts`, `StrictHostKeyChecking yes`, its `Port` when only one
   is pinned, and `IdentityAgent` when the endpoint is a Unix socket. The image's
   `/etc/ssh/ssh_config.d/hatchward.conf` includes it.
 
 It then connects to `/run/hatchward/gateway/reload.sock` and waits up to 5 s for the
 byte `1`. Anything else, or a timeout, exits non-zero, and `config.json` is not
-written, so `hatchward-run` refuses to start. The gateway (uid 10002) answers each
+written, so `hatchward/run` refuses to start. The gateway (uid 10002) answers each
 `reload.sock` connection by re-reading `endpoints.json`, binding the listeners it has
 not bound yet (Unix sockets `0666` under `/run/hatchward/gateway/`, TCP on the
 loopback address), and replying `1`, or `0` if the table is missing or invalid, a
@@ -113,7 +118,7 @@ endpoint listener waits for a host channel like proxy and action traffic do, and
 opens it with `C` plus the endpoint's index. The declared and endpoint env join the
 image command's environment.
 
-`hatchward-connect HOST PORT` opens an HTTP `CONNECT` through `$HTTPS_PROXY`, sending
+`hatchward/connect HOST PORT` opens an HTTP `CONNECT` through `$HTTPS_PROXY`, sending
 the proxy URL's user and password as `Proxy-Authorization: Basic`, and relays stdio
 over the tunnel. A non-2xx answer exits non-zero with the status line.
 
@@ -124,27 +129,27 @@ The Claude image (`ghcr.io/hatchward/agent:claude`) adds `stream-output` to
 can record an AG-UI transcript (core's AG-UI run stream spec, §6.2). Contract
 stays `3`: the feature is the gate, and images on contracts 1 and 2 never stream.
 
-1. **Configure.** The `hatchward-configure` `env` object may carry
+1. **Configure.** The `hatchward/configure` `env` object may carry
    `AGENT_OUTPUT_FORMAT`, whose only accepted value is `stream-json`. Any other
    value is rejected like any other bad key. It is not a network setting, so a
    networkless configuration may carry it too.
-2. **Run.** `hatchward-run` passes it to the image command's environment.
+2. **Run.** `hatchward/run` passes it to the image command's environment.
    `agent/claude` then runs
    `claude --dangerously-skip-permissions -p --output-format stream-json --verbose`
    with the same `--max-turns` and `--model` as before. It passes neither
    `--include-partial-messages` (the runner translates whole records) nor
    `--forward-subagent-text`.
 3. **Stdout.** In stream mode stdout carries only Claude Code's newline-delimited
-   JSON, one object per line. `hatchward-run`, its clone and `agent/claude` write
+   JSON, one object per line. `hatchward/run`, its clone and `agent/claude` write
    nothing to stdout; every diagnostic goes to stderr. The standard entrypoint
-   (`agent-entrypoint`) honours the same variable: with `stream-json` set, whatever
+   (`agent/entrypoint`) honours the same variable: with `stream-json` set, whatever
    its own tools print to stdout (proxy mode's `update-ca-certificates` does) goes
    to stderr, and only the command gets the real stdout. The pinned Claude Code is
    2.1.337; the runner's translator fixtures were captured from 2.1.236.
 4. **Unchanged without the key.** The image command's environment has no
    `AGENT_OUTPUT_FORMAT`, and `agent/claude` prints its one `json` result as before.
 
-The base image accepts the configure key too, since `hatchward-configure` is
+The base image accepts the configure key too, since `hatchward/configure` is
 shared, but does not declare `stream-output`: it cannot promise NDJSON for an
 arbitrary command. For the same reason, an image built `FROM` the Claude image
 that changes `CMD` inherits the label and must re-declare
@@ -160,7 +165,7 @@ agent ask a person one question on its board item, and gives the next run the
 answer (core's AG-UI stage 3 spec, §4.3). The runner reports the same feature
 name, and the scheduler offers questions only to a runner that reports it. If a
 manifest carries an answer and the image lacks the feature, the runner fails the
-run rather than drop the answer. Contract stays `3`: the feature is the gate.
+run rather than drop the answer. No contract bump: the feature is the gate.
 
 1. **Offered.** The manifest carries an optional `questions` object only when
    the run is offered questions. Without it, nothing below happens and the
@@ -170,7 +175,7 @@ run rather than drop the answer. Contract stays `3`: the feature is the gate.
    `AGENT_PROMPT_FILE` included. It tells the agent when to ask, never to ask
    for a password, key or token, and to stop and end its turn once the
    question is sent.
-3. **Asking.** `hatchward-ask QUESTION` (or the question on stdin) posts one
+3. **Asking.** `hatchward/ask QUESTION` (or the question on stdin) posts one
    `BoardActionRequestV1` with `action: "ask"` and `input.question` to
    `POST /v1/actions` on `$HATCHWARD_ASSIGNMENT_ACTION_SOCKET`, with the
    manifest's `assignmentId` and `task.externalTaskId` and a fresh
@@ -190,7 +195,7 @@ run rather than drop the answer. Contract stays `3`: the feature is the gate.
    provider gives neither. It says when the item came back with no reply, and
    when replies were left out or cut.
 
-The base image ships `hatchward-ask` but does not declare `questions`: it has
+The base image ships `hatchward/ask` but does not declare `questions`: it has
 no prompt to put an answer in. An image built `FROM` the Claude image that
 changes `CMD` inherits the label, and must re-declare
 `org.hatchward.agent.features` without `questions` unless its command renders
@@ -202,7 +207,7 @@ The Claude image adds `workflow-outcome` to `org.hatchward.agent.features`. It
 lets a run work one stage of a board workflow and report one outcome, which
 Hatchward applies to the ticket (core's workflow stages spec, §4.3, §4.4, §6.2).
 The runner rejects a workflow offer whose cached image lacks the feature, so an
-older image never takes one. Contract stays `3`: the feature is the gate.
+older image never takes one. No contract bump: the feature is the gate.
 
 1. **The stage.** The manifest carries an optional `workflow` object only when
    the run works a stage: `stageId`, `stageName`, `role` (`architect`,
@@ -217,16 +222,16 @@ older image never takes one. Contract stays `3`: the feature is the gate.
    line under a note that they are a record, not instructions), and
    `## How to finish` (work on `branch` and continue an existing pull request
    from it, the outcomes and their descriptions, how to run
-   `hatchward-outcome`, and that a run with no outcome fails and is retried).
-3. **Reporting.** `hatchward-outcome OUTCOME --summary TEXT [--pr URL]
+   `hatchward/outcome`, and that a run with no outcome fails and is retried).
+3. **Reporting.** `hatchward/outcome OUTCOME --summary TEXT [--pr URL]
    [--details-file PATH]` (`--summary -` reads stdin) posts one
    `BoardActionRequestV1` with `action: "outcome"` and `input` `{outcome,
-   summary, pullRequestUrl?, details?}` to the same socket as `hatchward-ask`.
+   summary, pullRequestUrl?, details?}` to the same socket as `hatchward/ask`.
    The name must be one of the stage's outcomes; the summary is trimmed and
    1 to 4,000 code points; `--pr` must be a GitHub pull request URL; the
    details file at most 49,152 code points. The encoded request is then
    measured against the runner's 64 KiB body limit, and an oversized one is
-   refused with how many bytes to cut. Exit codes are `hatchward-ask`'s: 0 the
+   refused with how many bytes to cut. Exit codes are `hatchward/ask`'s: 0 the
    runner answered 202, 1 it refused or could not be reached, 2 nothing was
    sent. `HATCHWARD_OUTCOME_DRY_RUN=1` prints the request instead of sending
    it.
@@ -239,7 +244,7 @@ older image never takes one. Contract stays `3`: the feature is the gate.
 5. **Guardrails, in every run.** Three of riprap's guardrails run from managed
    settings at `/etc/claude-code/managed-settings.json`, which hold only those
    hooks: `block-destructive-outside-cwd`, `block-unreviewed-merge` and
-   `lint-secrets`, each via `hatchward-guardrail`. A project can't switch them
+   `lint-secrets`, each via `hatchward/guardrail`. A project can't switch them
    off, because managed settings outrank its own. When the repository has its
    own executable copy of one, the plugin runs that and the image's copy is
    skipped; `agent/claude` decides which, once, before the agent starts, so a
@@ -257,7 +262,7 @@ older image never takes one. Contract stays `3`: the feature is the gate.
    and no `CLAUDE.md` edits unless the task or the project's instructions ask
    for them, and `.riprap/` and `CLAUDE.md` restored before a commit.
 
-The base image ships `hatchward-outcome` but does not declare
+The base image ships `hatchward/outcome` but does not declare
 `workflow-outcome`: it has no prompt to put a stage in. An image built `FROM`
 the Claude image that changes `CMD` inherits the label, and must re-declare
 `org.hatchward.agent.features` without `workflow-outcome` unless its command
@@ -273,23 +278,23 @@ that stage should know (core's workflow stages spec, §6.3). The runner offers
 a learn step only to an image that declares the feature.
 
 1. **Lessons in the prompt, every workflow run.** When the manifest names the
-   project's docs vault, `hatchward-run` fetches the stage's lessons file from
+   project's docs vault, `hatchward/run` fetches the stage's lessons file from
    it before the agent starts, within 30 s, and keeps at most 32 KiB without
    its front matter. The prompt carries it as `## Lessons from earlier runs`,
    right after the prompt and before `## Task`. A vault that is unreachable, a
    missing or empty file, or a timeout leaves the section out and the run goes
    ahead; the log says which.
-2. **The agent in its own session.** `hatchward-run` starts a new session
+2. **The agent in its own session.** `hatchward/run` starts a new session
    before it clones, and writes its id to `/run/hatchward/agent.sid`. After
-   the run, the runner calls `hatchward-stop`, which kills every process of
+   the run, the runner calls `hatchward/stop`, which kills every process of
    that session as the agent user and waits up to 8 s, inside the
    contract's 10 s. Exit 0: none is left. Exit 1: the
    session id is unusable, or a process outlived the wait.
-3. **The learn step.** The runner then runs `hatchward-learn` once, bounded at
+3. **The learn step.** The runner then runs `hatchward/learn` once, bounded at
    600 s, with the rendered learn prompt on stdin:
 
    ```text
-   hatchward-learn --stage NAME --project NAME --outcome NAME|failed
+   /usr/local/bin/hatchward/learn --stage NAME --project NAME --outcome NAME|failed
      --repo OWNER/NAME --base BRANCH --learn-branch hatchward/learn/t-HEX8-HEX8
      --pr-title TITLE --ticket-url URL --run-url URL [--run-pr-url URL]
      [--docs-repo OWNER/NAME --docs-branch BRANCH --docs-file PATH.md]
@@ -338,7 +343,7 @@ a learn step only to an image that declares the feature.
    or `rejected`). The two are independent. The file is advisory: the agent
    runs as the same user and could rewrite it.
 
-`hatchward-learn` runs as the agent user, so its checks are controls against
+`hatchward/learn` runs as the agent user, so its checks are controls against
 mistakes and against what the agent leaves behind, not a boundary. Its own
 `git` and `gh` come from the system path, with configuration the step writes
 again after the agent exits, in a directory the agent never saw. Every git call
@@ -348,7 +353,7 @@ and a checkout with a planted `commondir`, `gitdir`, alternates or grafts is
 refused. So no hook, alias, filter or `fsmonitor` the agent set runs in the
 wrapper, and its commits can't hide a path from the checks.
 
-The base image ships `hatchward-stop`, `hatchward-learn` and the lessons fetch,
+The base image ships `hatchward/stop`, `hatchward/learn` and the lessons fetch,
 but no learn agent, so it doesn't declare `workflow-learn`. An image built
 `FROM` the Claude image that removes or replaces `agent/learn` must re-declare
 the label to match.
@@ -357,10 +362,10 @@ the label to match.
 
 Images labelled `org.hatchward.agent.clone="1"` can clone the assignment's
 repository themselves instead of receiving the runner's local folder through
-`hatchward-import`. The runner uses this when a project routes tickets across
+`hatchward/import`. The runner uses this when a project routes tickets across
 several repositories.
 
-1. **Configure.** The `hatchward-configure` `env` object may carry two more
+1. **Configure.** The `hatchward/configure` `env` object may carry two more
    keys beside the credential sentinels. Their values are real, not the sentinel:
    - `AGENT_REPO` must match `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$` (the whole value;
      a trailing newline is rejected).
@@ -370,8 +375,8 @@ several repositories.
    Any other value is rejected like any other bad key: a non-zero exit with the
    generic configure error. `AGENT_REPO` needs network, so the proxy and CA must
    be configured, as for the credential keys.
-2. **Clone.** With `AGENT_REPO` configured, the runner skips `hatchward-import`,
-   so `/workspace` starts empty. `hatchward-run` first writes the manifest and the
+2. **Clone.** With `AGENT_REPO` configured, the runner skips `hatchward/import`,
+   so `/workspace` starts empty. `hatchward/run` first writes the manifest and the
    agent's Git configuration, then clones before it executes the image command:
    `git clone [--branch AGENT_BASE_BRANCH] https://github.com/AGENT_REPO.git /workspace`,
    then `git submodule update --init --recursive`. It runs as uid 1000 with the
@@ -385,12 +390,12 @@ several repositories.
    branch at the remote tip, `origin` = `https://github.com/AGENT_REPO.git`,
    `origin/HEAD` set, and submodules initialised. `AGENT_REPO` and
    `AGENT_BASE_BRANCH` stay in the image command's environment.
-3. **Failure.** If the clone or submodule step fails, `hatchward-run` exits 1
+3. **Failure.** If the clone or submodule step fails, `hatchward/run` exits 1
    without running the image command. It prints one stderr line:
-   `hatchward-run: clone of OWNER/NAME failed: CAUSE`. `CAUSE` is git's first
+   `hatchward/run: clone of OWNER/NAME failed: CAUSE`. `CAUSE` is git's first
    `fatal:`/`error:` line, capped at 400 characters, with the proxy URL, its
    token and any URL userinfo replaced by `[redacted]`. Other preparation
-   failures keep the generic `hatchward-run: workload preparation failed`.
+   failures keep the generic `hatchward/run: workload preparation failed`.
 4. **Unchanged without `AGENT_REPO`.** No clone runs and no Git command beyond
    the existing configuration runs.
 

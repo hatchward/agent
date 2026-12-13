@@ -176,7 +176,7 @@ class LearnTests(unittest.TestCase):
                 code, result = self.learn(case['argv'])
                 self.assertEqual(code, case['exitCode'])
                 self.assertIsNone(result)
-                self.assertIn('usage: hatchward-learn', self.stderr)
+                self.assertIn('usage: hatchward/learn', self.stderr)
 
     def test_the_fixture_results_validate_as_the_fixture_says(self):
         for case in FIXTURE['result']['valid']:
