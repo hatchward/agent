@@ -20,7 +20,7 @@ AGENT_WORKSPACE="${AGENT_WORKSPACE:-/workspace}"
 # shellcheck disable=SC1091 # resolved at runtime from AGENT_LIB_DIR
 . "$AGENT_LIB_DIR/prompt.sh"
 
-fatal() { echo "agent-learn: $*" >&2; exit 2; }
+fatal() { echo "agent/learn: $*" >&2; exit 2; }
 
 agent_require_firewall || exit $?
 
@@ -51,7 +51,7 @@ sessions="$HOME/.claude/projects/$(printf '%s' "$project_dir" | tr -c 'A-Za-z0-9
 if [ -n "$(find "$sessions" -maxdepth 1 -name '*.jsonl' -print -quit 2>/dev/null)" ]; then
   args+=(--continue)
 else
-  echo "agent-learn: the run left no session; starting a fresh one" >&2
+  echo "agent/learn: the run left no session; starting a fresh one" >&2
 fi
 for dir in "${HATCHWARD_LEARN_CODE_DIR:-}" "${HATCHWARD_LEARN_DOCS_DIR:-}"; do
   [ -z "$dir" ] || [ ! -d "$dir" ] || args+=(--add-dir "$dir")

@@ -162,7 +162,7 @@ test("exits 2 without running claude when there is no prompt or no credential", 
   const f = await fixture();
   const empty = await runScript(script, f.fake, env(f), { stdin: "" });
   expect(empty.code).toBe(2);
-  expect(empty.stderr).toContain("agent-learn: no prompt on stdin");
+  expect(empty.stderr).toContain("agent/learn: no prompt on stdin");
   const noKey = await runScript(
     script,
     f.fake,
@@ -170,6 +170,6 @@ test("exits 2 without running claude when there is no prompt or no credential", 
     { stdin: PROMPT },
   );
   expect(noKey.code).toBe(2);
-  expect(noKey.stderr).toContain("agent-learn: no model credential");
+  expect(noKey.stderr).toContain("agent/learn: no model credential");
   expect(await calls(f.fake, "claude")).toEqual([]);
 });

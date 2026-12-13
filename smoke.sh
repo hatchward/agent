@@ -138,7 +138,7 @@ docker run --rm "${CAPS[@]}" -e AGENT_REPO=octocat/Hello-World -e AGENT_PROMPT=h
   >"$tmp/out5" 2>"$last_stderr" || code=$?
 [ "$code" -eq 2 ] || fail "expected exit 2 without a credential, got $code"
 [ ! -s "$tmp/out5" ] || fail "stdout was not empty: $(cat "$tmp/out5")"
-contains "$(cat "$last_stderr")" "agent-claude: no model credential" "credential guard"
+contains "$(cat "$last_stderr")" "agent/claude: no model credential" "credential guard"
 out="$(docker run --rm "${CAPS[@]}" "$claude" claude --version 2>"$last_stderr")"
 [ -n "$out" ] || fail "claude --version printed nothing"
 pass "claude layer: credential guard and CLI present ($out)"

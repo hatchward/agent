@@ -19,7 +19,7 @@ AGENT_WORKSPACE="${AGENT_WORKSPACE:-/workspace}"
 # shellcheck disable=SC1091 # resolved at runtime from AGENT_LIB_DIR
 . "$AGENT_LIB_DIR/prompt.sh"
 
-fatal() { echo "agent-claude: $*" >&2; exit 2; }
+fatal() { echo "agent/claude: $*" >&2; exit 2; }
 
 agent_require_firewall || exit $?
 
@@ -126,7 +126,7 @@ EOF
 }
 # Not a reason to fail the run: without the file riprap still works, and the
 # prompt's files section keeps its writes out of the commit.
-write_riprap_answers || echo "agent-claude: could not write riprap's answers file; continuing without it" >&2
+write_riprap_answers || echo "agent/claude: could not write riprap's answers file; continuing without it" >&2
 
 # The guardrails the repository runs itself (workflow stages spec §6.2):
 # hatchward/guardrail skips the image's copy of these, because the riprap
