@@ -14,7 +14,7 @@
 #
 # When the repository has its own executable copy, the plugin already runs
 # it, so this exits 0 and the hook runs once. Which copies the repository has
-# is decided by agent-claude before the agent starts, in
+# is decided by agent/claude before the agent starts, in
 # HATCHWARD_GUARDRAILS_REPO_OWNED (space-separated names), not here: a script
 # the agent writes during the run must not switch the image's copy off.
 # Unset, the image's copy always runs; running a guardrail twice is harmless.

@@ -880,7 +880,7 @@ pass "questions: feature declared on the Claude image only, prompt sections, hat
 # `outcome` request and refuses, on a dry run, a request whose encoding is over
 # the runner's 64 KiB though every field is within its limit; riprap is
 # installed and readable offline; the managed guardrails block for real; and
-# agent-claude writes riprap's answers git-excluded. All as the agent user, in
+# agent/claude writes riprap's answers git-excluded. All as the agent user, in
 # the runner's launch shape (--network none, the manifest on stdin).
 labels="$(docker image inspect "$claude" --format '{{index .Config.Labels "org.hatchward.agent.features"}}')"
 echo "smoke: claude features label: $labels"
@@ -933,8 +933,9 @@ printf "%s" "{\"tool_name\":\"Read\",\"tool_input\":{\"file_path\":\"/workspace/
   CLAUDE_PROJECT_DIR=/workspace hatchward-guardrail lint-secrets >/dev/null 2>&1
 printf "secrets-guard-exit=%s\n" "$?"
 git init -q -b main /tmp/ws && git -C /tmp/ws commit -q --allow-empty -m init
-AGENT_WORKSPACE=/tmp/ws CLAUDE_PROJECT_DIR=/tmp/ws AGENT_UNSAFE_NO_FIREWALL=1 agent-claude >/dev/null 2>&1
+AGENT_WORKSPACE=/tmp/ws CLAUDE_PROJECT_DIR=/tmp/ws AGENT_UNSAFE_NO_FIREWALL=1 /usr/local/bin/agent/claude >/dev/null 2>&1
 printf "agent-claude-exit=%s\n" "$?"
+printf "agent-claude-link=%s\n" "$(readlink /usr/local/bin/agent-claude)"
 set -e
 grep -E "^(## riprap:|- Branch naming)" /tmp/ws/.riprap/instructions/riprap-skills.md
 sed "s/^/exclude: /" /tmp/ws/.git/info/exclude | grep -v "^exclude: #"
@@ -959,7 +960,8 @@ contains "$out" "marketplace=influpert source=directory:/opt/riprap" "riprap fro
 contains "$out" 'managed-keys=["hooks"]' "managed settings hold hooks only"
 contains "$out" "merge-guard-exit=2" "merge gate blocks an unverifiable merge"
 contains "$out" "secrets-guard-exit=2" "secrets guard blocks reading .env"
-contains "$out" "agent-claude-exit=2" "agent-claude stops for want of a credential"
+contains "$out" "agent-claude-exit=2" "agent/claude stops for want of a credential"
+contains "$out" "agent-claude-link=agent/claude" "agent-claude still runs agent/claude"
 contains "$out" "- Branch naming: \`hatchward/t-4f1c9e2a\` exactly" "answers name the workflow branch"
 contains "$out" "exclude: /.riprap/instructions/riprap-skills.md" "answers file excluded"
 contains "$out" "exclude: /tmp/" "tmp/ excluded"
@@ -969,7 +971,7 @@ pass "workflow stages: workflow-outcome on the Claude image only, prompt section
 
 # 14. The learn step (core's workflow stages spec §6.3): hatchward-stop ends
 # the agent's whole session as the agent user, and the real hatchward-learn
-# runs the real agent-learn (a stand-in claude) against local bare
+# runs the real agent/learn (a stand-in claude) against local bare
 # repositories standing in for github.com and a stand-in gh, with the network
 # off. The code change lands as one commit on the try's learn branch, minus
 # CLAUDE.md, with its own pull request; only the lessons file reaches
@@ -1028,21 +1030,21 @@ echo "code-subject=$(git --git-dir /srv/github/acme/shop.git log -1 --format=%s 
 echo "lessons=$(git --git-dir /srv/github/acme/vault.git show hatchward/lessons:hatchward/lessons/p1/build.md | tr "\n" "|")"
 echo "docs-files=$(git --git-dir /srv/github/acme/vault.git diff --name-only main hatchward/lessons | tr "\n" " ")"
 grep -c "api --method POST repos/acme/shop/pulls" /tmp/gh.log | sed "s/^/pr-requests=/"
-rm /usr/local/bin/agent-learn
+rm /usr/local/bin/agent/learn
 printf "x\n" | hatchward-learn --stage Build --outcome done || echo "no-agent-exit=$?"'
 out="$(docker run --rm -i "${CAPS[@]}" --network none --entrypoint sh "$claude" -c "$learn_probe" < /dev/null 2>"$last_stderr")"
 printf '%s\n' "$out" | sed 's/^/smoke:   /'
 contains "$out" "stop-exit=0" "hatchward-stop finished"
 contains "$out" "session-gone" "hatchward-stop ended the whole session"
 contains "$out" "learn-exit=0" "hatchward-learn finished"
-contains "$out" "claude-argv=--dangerously-skip-permissions -p --output-format json --max-turns 200 --continue --add-dir /tmp/hatchward-learn/code --add-dir /tmp/hatchward-learn/docs" "agent-learn resumes the run's session with both checkouts"
+contains "$out" "claude-argv=--dangerously-skip-permissions -p --output-format json --max-turns 200 --continue --add-dir /tmp/hatchward-learn/code --add-dir /tmp/hatchward-learn/docs" "agent/learn resumes the run's session with both checkouts"
 contains "$out" 'result={"code":{"state":"pr_opened","pullRequestUrl":"https://github.com/acme/shop/pull/13","droppedPaths":["CLAUDE.md"]},"docs":{"state":"pushed"}}' "result.json"
 contains "$out" "code-files=fix.txt " "the code commit leaves CLAUDE.md out"
 contains "$out" "code-subject=Learn from Build (Hatchward)" "the code commit's message"
 contains "$out" 'lessons=---|project: Shop|stage: Build|---|Run the linter first.|' "the lessons file with its front matter"
 contains "$out" "docs-files=hatchward/lessons/p1/build.md " "only the lessons file on hatchward/lessons"
 contains "$out" "pr-requests=1" "one pull request opened"
-contains "$out" "no-agent-exit=2" "an image without agent-learn exits 2"
-pass "learn step: hatchward-stop, hatchward-learn with agent-learn, result.json, exit 2 without a learn agent"
+contains "$out" "no-agent-exit=2" "an image without agent/learn exits 2"
+pass "learn step: hatchward-stop, hatchward-learn with agent/learn, result.json, exit 2 without a learn agent"
 
 echo "smoke: all checks passed"

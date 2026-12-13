@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# agent-learn — the Claude image's learn agent (core's workflow stages spec
+# agent/learn — the Claude image's learn agent (core's workflow stages spec
 # §6.3). hatchward-learn runs it from /workspace, after hatchward-stop ended
 # the run's agent, with the learn prompt on stdin: the project's learn prompt,
 # then the fixed `## Where to write`. hatchward-learn owns the checkouts, the
@@ -16,7 +16,7 @@ set -euo pipefail
 
 AGENT_LIB_DIR="${AGENT_LIB_DIR:-/usr/local/lib/hatchward}"
 AGENT_WORKSPACE="${AGENT_WORKSPACE:-/workspace}"
-# shellcheck source=../lib/prompt.sh
+# shellcheck source=../../lib/prompt.sh
 # shellcheck disable=SC1091 # resolved at runtime from AGENT_LIB_DIR
 . "$AGENT_LIB_DIR/prompt.sh"
 

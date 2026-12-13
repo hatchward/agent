@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { calls, makeFakeBin, runScript, sequence } from "./lib/fakes";
 
-const script = join(import.meta.dir, "../claude/agent-claude.sh");
+const script = join(import.meta.dir, "../claude/agent/claude.sh");
 const libDir = join(import.meta.dir, "../lib");
 const cleanups: (() => Promise<void>)[] = [];
 
@@ -260,7 +260,7 @@ test("refuses to run with the firewall disabled unless the unsafe override is se
 // --- riprap's answers file (core's workflow stages spec §6.2) -----------------
 // riprap reads its answers only from the repository. Without them it decides
 // unattended and writes them to a tracked file that would land in every pull
-// request. So agent-claude writes them, git-excluded, when the repository has
+// request. So agent/claude writes them, git-excluded, when the repository has
 // none, and never touches a repository's own.
 
 const ANSWERS = ".riprap/instructions/riprap-skills.md";

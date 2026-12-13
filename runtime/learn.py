@@ -2,7 +2,7 @@
 
 The runner runs it once, in the run's container, after hatchward-stop and
 before cleanup, with the run's proxy, token and environment and nothing more.
-It gives the image's learn agent (agent-learn) two clean checkouts:
+It gives the image's learn agent (agent/learn) two clean checkouts:
 
 - the code: a fresh repository fetched from the stage's base branch. What the
   agent changes there becomes one commit, minus agent instruction files,
@@ -40,7 +40,7 @@ import stop  # noqa: E402
 
 RUN = workload.RUN
 WORK = Path('/tmp/hatchward-learn')
-AGENT = Path('/usr/local/bin/agent-learn')
+AGENT = Path('/usr/local/bin/agent/learn')
 WORKSPACE = '/workspace'
 # git and gh as the system installed them: ~/.local/bin is the agent's to write.
 SYSTEM_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
@@ -511,7 +511,7 @@ def end_session(process, grace=True):
 
 
 def run_agent(prompt, env, deadline):
-    """agent-learn with the prompt on stdin, its output into the step's own, ended at the deadline."""
+    """The learn agent with the prompt on stdin, its output into the step's own, ended at the deadline."""
     process = subprocess.Popen([str(AGENT)], stdin=subprocess.PIPE, cwd=WORKSPACE, env=env, start_new_session=True)
     try:
         process.stdin.write(prompt)
@@ -544,7 +544,7 @@ def write_result(result):
 def learn(argv, stdin):
     started = time.monotonic()
     if not os.access(AGENT, os.X_OK):
-        print('hatchward-learn: this image has no learn agent (agent-learn)', file=sys.stderr)
+        print('hatchward-learn: this image has no learn agent (agent/learn)', file=sys.stderr)
         return 2
     try:
         args = parse_args(argv)

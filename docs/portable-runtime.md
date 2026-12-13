@@ -129,20 +129,20 @@ stays `3`: the feature is the gate, and images on contracts 1 and 2 never stream
    value is rejected like any other bad key. It is not a network setting, so a
    networkless configuration may carry it too.
 2. **Run.** `hatchward-run` passes it to the image command's environment.
-   `agent-claude` then runs
+   `agent/claude` then runs
    `claude --dangerously-skip-permissions -p --output-format stream-json --verbose`
    with the same `--max-turns` and `--model` as before. It passes neither
    `--include-partial-messages` (the runner translates whole records) nor
    `--forward-subagent-text`.
 3. **Stdout.** In stream mode stdout carries only Claude Code's newline-delimited
-   JSON, one object per line. `hatchward-run`, its clone and `agent-claude` write
+   JSON, one object per line. `hatchward-run`, its clone and `agent/claude` write
    nothing to stdout; every diagnostic goes to stderr. The standard entrypoint
    (`agent-entrypoint`) honours the same variable: with `stream-json` set, whatever
    its own tools print to stdout (proxy mode's `update-ca-certificates` does) goes
    to stderr, and only the command gets the real stdout. The pinned Claude Code is
    2.1.337; the runner's translator fixtures were captured from 2.1.236.
 4. **Unchanged without the key.** The image command's environment has no
-   `AGENT_OUTPUT_FORMAT`, and `agent-claude` prints its one `json` result as before.
+   `AGENT_OUTPUT_FORMAT`, and `agent/claude` prints its one `json` result as before.
 
 The base image accepts the configure key too, since `hatchward-configure` is
 shared, but does not declare `stream-output`: it cannot promise NDJSON for an
@@ -242,11 +242,11 @@ older image never takes one. Contract stays `3`: the feature is the gate.
    `lint-secrets`, each via `hatchward-guardrail`. A project can't switch them
    off, because managed settings outrank its own. When the repository has its
    own executable copy of one, the plugin runs that and the image's copy is
-   skipped; `agent-claude` decides which, once, before the agent starts, so a
+   skipped; `agent/claude` decides which, once, before the agent starts, so a
    script written during the run doesn't count. They are best-effort pattern
    checks, not a boundary. Expect false positives such as `rm -rf` outside the
    working directory and token-shaped test fixtures; the agent gets the reason.
-6. **Files riprap writes.** In every run, `agent-claude` adds `/tmp/` to
+6. **Files riprap writes.** In every run, `agent/claude` adds `/tmp/` to
    `.git/info/exclude` (so a repository's own top-level `tmp/` is left out of
    the run's commits), and writes riprap's answers file
    (`.riprap/instructions/riprap-skills.md`, excluded the same way) unless the
@@ -262,7 +262,7 @@ The base image ships `hatchward-outcome` but does not declare
 the Claude image that changes `CMD` inherits the label, and must re-declare
 `org.hatchward.agent.features` without `workflow-outcome` unless its command
 renders the stage. It also inherits riprap, the managed guardrails and
-`agent-claude`'s files handling (steps 4–6) if it keeps `agent-claude`, and the
+`agent/claude`'s files handling (steps 4–6) if it keeps `agent/claude`, and the
 managed settings file in any case.
 
 ## Learn step (`workflow-learn`)
@@ -299,16 +299,16 @@ a learn step only to an image that declares the feature.
    core's `runner-learn-interface.json`, copied into
    `tests/fixtures/contracts/` and tested against. Exit 0: finished, and `/run/hatchward/learn/result.json` says
    what happened. Exit 1: failed, including a malformed argument list. Exit 2:
-   the image has no learn agent (`/usr/local/bin/agent-learn`).
+   the image has no learn agent (`/usr/local/bin/agent/learn`).
 4. **Two fresh checkouts.** The base branch is fetched into a new repository at
    `/tmp/hatchward-learn/code`, never a worktree of `/workspace`, so the run's
    own changes and hooks stay out of it. The vault's `hatchward/lessons` branch
    (or the docs branch, before that exists) goes to `/tmp/hatchward-learn/docs`.
-5. **The learn agent.** `agent-learn` runs from `/workspace` with the run's
+5. **The learn agent.** `agent/learn` runs from `/workspace` with the run's
    environment plus `HATCHWARD_LESSONS_FILE`, `HATCHWARD_LEARN_PR_BODY`,
    `HATCHWARD_LEARN_CODE_DIR` and `HATCHWARD_LEARN_DOCS_DIR`. Its prompt is the
    learn prompt and the fixed `## Where to write` section. The Claude image's
-   `agent-learn` resumes the run's own Claude session with `--continue`, or
+   `agent/learn` resumes the run's own Claude session with `--continue`, or
    starts a fresh one when there is none, and may edit both checkouts. It is
    ended with SIGTERM, then SIGKILL 10 s later, at 480 s, so the wrapper keeps
    the rest of the bound for its commits and pushes. What it wrote by then
@@ -350,7 +350,7 @@ wrapper, and its commits can't hide a path from the checks.
 
 The base image ships `hatchward-stop`, `hatchward-learn` and the lessons fetch,
 but no learn agent, so it doesn't declare `workflow-learn`. An image built
-`FROM` the Claude image that removes or replaces `agent-learn` must re-declare
+`FROM` the Claude image that removes or replaces `agent/learn` must re-declare
 the label to match.
 
 ## Routed repository (`org.hatchward.agent.clone="1"`)

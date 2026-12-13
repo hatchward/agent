@@ -12,7 +12,7 @@ workspace is either cloned fresh or used exactly as provided.
 | Image | Source | Adds |
 |---|---|---|
 | `ghcr.io/hatchward/agent:base` | `Dockerfile` | Debian trixie, git + git-lfs, gh, jq, tini, the egress firewall, a uid-1000 `agent` user, mise |
-| `ghcr.io/hatchward/agent:claude` | `claude/Dockerfile` | Claude Code CLI (pinned), riprap (pinned, as a plugin, with three managed guardrail hooks), the workflow role texts, the `agent-claude` CMD, and `agent-learn` for the [learn step](docs/portable-runtime.md#learn-step-workflow-learn) |
+| `ghcr.io/hatchward/agent:claude` | `claude/Dockerfile` | Claude Code CLI (pinned), riprap (pinned, as a plugin, with three managed guardrail hooks), the workflow role texts, the `agent/claude` CMD, and `agent/learn` for the [learn step](docs/portable-runtime.md#learn-step-workflow-learn) |
 
 Versions will be release tags: `:base-vX.Y.Z` and `:claude-vX.Y.Z` immutable, `:base`
 and `:claude` moving; project configuration must pin a versioned tag. **Nothing publishes
@@ -37,7 +37,7 @@ below remains available for existing Linux launches.
 ## What a run looks like
 
 `tini` → `agent-entrypoint` (root) → `setpriv` drops to `agent` with an empty capability
-bounding set → the command (`agent-claude` by default, or whatever you pass).
+bounding set → the command (`/usr/local/bin/agent/claude` by default, or whatever you pass; `agent-claude` still links to it).
 
 The root phase, in order: apply the firewall; re-own `/workspace` if a `docker cp` or a
 foreign volume left it root-owned; save a non-TTY stdin as
@@ -77,7 +77,7 @@ process itself. `--init` is unnecessary; `tini` is the image's entrypoint.
 
 | Variable | Layer | Meaning |
 |---|---|---|
-| `AGENT_REPO` | base | `owner/name` (GitHub) or an `https://` URL. Set: **self-clone mode** — an empty `/workspace` is cloned, then force-synced to the branch tip on every boot. Unset: **provided-workspace mode** — the entrypoint uses `/workspace` as found and never touches it. (The Claude layer's `agent-claude` writes riprap's answers file there, git-excluded, when the repository has none, and adds `/tmp/` to `.git/info/exclude`: see [docs/portable-runtime.md](docs/portable-runtime.md#workflow-stages-workflow-outcome).) |
+| `AGENT_REPO` | base | `owner/name` (GitHub) or an `https://` URL. Set: **self-clone mode** — an empty `/workspace` is cloned, then force-synced to the branch tip on every boot. Unset: **provided-workspace mode** — the entrypoint uses `/workspace` as found and never touches it. (The Claude layer's `agent/claude` writes riprap's answers file there, git-excluded, when the repository has none, and adds `/tmp/` to `.git/info/exclude`: see [docs/portable-runtime.md](docs/portable-runtime.md#workflow-stages-workflow-outcome).) |
 | `AGENT_BASE_BRANCH` | base | Branch to sync in self-clone mode; default is the remote's default branch. |
 | `AGENT_CLONE_ARGS` | base | Extra `git clone` arguments, e.g. `--filter=blob:none`. |
 | `AGENT_WORKDIR` | base | Relative path under `/workspace` to start in; also becomes `CLAUDE_PROJECT_DIR`. |
@@ -171,7 +171,7 @@ rather than a fatal error, since a caller migrating from contract 1 may still se
 Sentinel handling: the runner hands the container `hatchward-proxy-managed` in place of a
 real `ANTHROPIC_API_KEY`/`CLAUDE_CODE_OAUTH_TOKEN`/`GH_TOKEN`. `lib/prompt.sh`'s
 `agent_require_proxy_or_secret` (available for a CLI layer to call in place of
-`agent_resolve_secret` when it wants proxy-mode support — `claude/agent-claude.sh` does not
+`agent_resolve_secret` when it wants proxy-mode support — `claude/agent/claude.sh` does not
 yet opt in) accepts that exact value only when `init-firewall` has
 written `$AGENT_RUN_DIR/proxy-mode` — proving a real proxy lockdown actually ran — and
 refuses it (exit 2) otherwise, so a caller cannot pass the sentinel through to a real

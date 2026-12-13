@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared helpers for the CLI-layer CMD scripts (agent-claude, later agent-codex).
+# Shared helpers for the CLI-layer CMD scripts (agent/claude, agent/learn, later agent/codex).
 # Sourced, not executed. Every function prints its answer on stdout and reports
 # on stderr; secrets are printed only by agent_resolve_secret, to stdout, for a
 # caller that captures them into the exec'd process's environment.

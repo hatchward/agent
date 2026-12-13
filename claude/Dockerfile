@@ -63,8 +63,13 @@ RUN /home/agent/.local/bin/claude plugin marketplace add /opt/riprap && \
 USER root
 
 COPY --chmod=644 claude/allow-domains.d/claude /etc/hatchward/allow-domains.d/claude
-COPY --chmod=755 claude/agent-claude.sh /usr/local/bin/agent-claude
-COPY --chmod=755 claude/agent-learn.sh /usr/local/bin/agent-learn
+# The agent commands live in one directory, off PATH: /usr/local/bin/agent/claude
+# is the CMD and /usr/local/bin/agent/learn the learn agent. agent-claude stays
+# as a link for anyone who still runs it by its released name.
+RUN install -d -m 0755 /usr/local/bin/agent
+COPY --chmod=755 claude/agent/claude.sh /usr/local/bin/agent/claude
+COPY --chmod=755 claude/agent/learn.sh /usr/local/bin/agent/learn
+RUN ln -s agent/claude /usr/local/bin/agent-claude
 COPY claude/roles/ /usr/local/lib/hatchward/roles/
 RUN chmod 0755 /usr/local/lib/hatchward/roles && chmod 0644 /usr/local/lib/hatchward/roles/*.md
 COPY --chmod=755 claude/hatchward-guardrail.sh /usr/local/bin/hatchward-guardrail
@@ -76,26 +81,26 @@ RUN install -d -m 0755 /etc/claude-code
 COPY --chmod=644 claude/managed-settings.json /etc/claude-code/managed-settings.json
 
 # stream-output (AG-UI run stream spec §6.2): hatchward-configure accepts
-# AGENT_OUTPUT_FORMAT=stream-json, and agent-claude then runs
+# AGENT_OUTPUT_FORMAT=stream-json, and agent/claude then runs
 # `claude -p --output-format stream-json --verbose`, so stdout carries only
 # Claude Code's newline-delimited JSON; every diagnostic goes to stderr. The
 # base image cannot promise that for an arbitrary CMD, so only this layer
 # declares it.
 #
-# questions (core's AG-UI stage 3 spec §4.3): agent-claude's prompt carries the
+# questions (core's AG-UI stage 3 spec §4.3): agent/claude's prompt carries the
 # manifest's `questions` (how to ask with hatchward-ask, and an earlier
 # question's answer, attributed to the board users who wrote it). The base
 # image has hatchward-ask but no prompt to put an answer in, so only this
 # layer declares it.
 #
-# workflow-outcome (core's workflow stages spec §6.1, §6.2): agent-claude's
+# workflow-outcome (core's workflow stages spec §6.1, §6.2): agent/claude's
 # prompt carries the manifest's `workflow` (the stage, its role text from
 # roles/, earlier stages' outcomes, and how to finish with hatchward-outcome),
 # and riprap runs the role. The runner rejects a workflow offer whose cached
 # image lacks it.
 #
 # workflow-learn (core's workflow stages spec §6.3): the base image's
-# hatchward-learn runs this layer's agent-learn for a stage's learn step, and
+# hatchward-learn runs this layer's agent/learn for a stage's learn step, and
 # hatchward-run puts the vault's lessons in the prompt. The base image ships
 # hatchward-learn but has no learn agent, so only this layer declares it.
 #
@@ -105,4 +110,4 @@ COPY --chmod=644 claude/managed-settings.json /etc/claude-code/managed-settings.
 # another CMD inherits the label and must re-declare it.
 LABEL org.hatchward.agent.features="declared-env,endpoints,ssh-client,stream-output,questions,workflow-outcome,workflow-learn"
 
-CMD ["agent-claude"]
+CMD ["/usr/local/bin/agent/claude"]
