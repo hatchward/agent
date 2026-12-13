@@ -48,12 +48,15 @@ agent_resolve_prompt() {
 }
 
 # agent_render_sections — the platform sections appended to every prompt
-# source, in order: the workflow stage's, the questions feature's, and the
-# files section every run gets.
+# source, in order (workflow stages spec §6.2, D17): the workflow stage and its
+# history, the questions feature's, the files section every run gets, and, for
+# a workflow stage, how to finish, last, so reporting an outcome is the last
+# thing the agent reads.
 agent_render_sections() {
   agent_render_workflow
   agent_render_questions
   agent_render_files
+  agent_render_finish
 }
 
 # agent_render_workflow — the prompt sections for a workflow stage (core's
@@ -64,8 +67,8 @@ agent_render_sections() {
 # (none for `custom`: the project's own prompt says what to do).
 # `## Earlier stages` quotes each earlier outcome's summary and details line by
 # line, so their text cannot start a section of its own, under a note that
-# they are a record, not instructions. `## How to finish` is the contract: the
-# branch, the outcomes the stage accepts, and hatchward-outcome.
+# they are a record, not instructions. `## How to finish` is printed last, by
+# agent_render_finish.
 agent_render_workflow() {
   local manifest role
   manifest="$(agent_manifest_file)"
@@ -106,8 +109,22 @@ agent_render_workflow() {
           (.value.summary | quote),
           (if (.value.details // "") != "" then "", "Details:", "", (.value.details | quote) else empty end)
         ))
-      else empty end),
-      "",
+      else empty end)
+  ' "$manifest"
+}
+
+# agent_render_finish — `## How to finish`, for a workflow stage only: the
+# branch, the outcomes the stage accepts, and hatchward-outcome. It is the
+# contract, so it ends the prompt.
+agent_render_finish() {
+  local manifest
+  manifest="$(agent_manifest_file)"
+  [ -s "$manifest" ] || return 0
+  jq -e '.workflow | objects' "$manifest" >/dev/null 2>&1 || return 0
+  jq -r '
+    def oneline: tostring | gsub("[\\r\\n\\t]+"; " ");
+    .workflow as $w
+    | "",
       "## How to finish",
       "",
       "- Work on the branch `\($w.branch | oneline)`. Before you change anything, check whether it already exists and whether a pull request from it is open:",
@@ -124,7 +141,7 @@ agent_render_workflow() {
       "",
       "      hatchward-outcome <outcome> --summary \"What you did, in a few sentences\" [--pr <pull request URL>] [--details-file <path>]",
       "",
-      "  The summary (up to 4,000 characters) is posted on the board item. The details (a markdown file, up to 49,152 characters) are passed to the next stage in full and never posted. The whole request must encode to at most 64 KiB; if it is larger, hatchward-outcome says how much to cut. Give --pr whenever your work is in a pull request.",
+      "  The summary (up to 4,000 characters) may be posted on the board item, depending on the project'"'"'s settings, and is passed to later stages. The details (a markdown file, up to 49,152 characters) are passed to the next stage in full and never posted. The whole request must encode to at most 64 KiB; if it is larger, hatchward-outcome says how much to cut. Give --pr whenever your work is in a pull request.",
       "- If hatchward-outcome succeeds, stop: make no more changes and end your turn. If it says the socket could not be reached, run the same command again; reporting the same outcome twice is safe.",
       "- A run that ends without reporting an outcome counts as failed and is retried.",
       "- Never merge a pull request and never move the board item yourself: Hatchward moves it from your outcome."

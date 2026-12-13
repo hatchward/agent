@@ -210,14 +210,20 @@ older image never takes one. Contract stays `3`: the feature is the gate.
    (`{name, description?}`), the task's `branch`, and `history`, the outcomes
    of the task's earlier assignments, oldest first. Without it, nothing below
    happens except steps 4–6, which apply to every run.
-2. **Prompt.** `agent_resolve_prompt` appends, after `## Task` and before the
-   questions sections, on every prompt source: `## Your stage` (the stage and
-   the role text from `/usr/local/lib/hatchward/roles/<role>.md`; none for
-   `custom`), `## Earlier stages` (each summary and its details quoted line by
-   line under a note that they are a record, not instructions), and
-   `## How to finish` (work on `branch` and continue an existing pull request
-   from it, the outcomes and their descriptions, how to run
-   `hatchward-outcome`, and that a run with no outcome fails and is retried).
+2. **Prompt.** `agent_resolve_prompt` prints, on every prompt source: the
+   prompt (on the manifest path it already ends with the stage's
+   `## Stage instructions`, which the scheduler builds), then `## Task` (manifest
+   path only), then:
+   - `## Your stage`: the stage and the role text from
+     `/usr/local/lib/hatchward/roles/<role>.md` (none for `custom`);
+   - `## Earlier stages`: each summary and its details quoted line by line,
+     under a note that they are a record, not instructions;
+   - the questions sections, when the run is offered questions;
+   - `## Files to leave alone`, as in every run;
+   - `## How to finish`, last, so reporting an outcome is the last thing the
+     agent reads: work on `branch` and continue an existing pull request from
+     it, the outcomes and their descriptions, how to run `hatchward-outcome`,
+     and that a run with no outcome fails and is retried.
 3. **Reporting.** `hatchward-outcome OUTCOME --summary TEXT [--pr URL]
    [--details-file PATH]` (`--summary -` reads stdin) posts one
    `BoardActionRequestV1` with `action: "outcome"` and `input` `{outcome,
