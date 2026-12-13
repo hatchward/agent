@@ -99,6 +99,14 @@ class FeatureLabelTests(unittest.TestCase):
             code = '\n'.join(line for line in lines if not line.lstrip().startswith('#'))
             self.assertIsNone(re.search(r'/usr/local/bin/(hatchward|agent)-', code), path)
 
+    def test_the_base_installs_the_learn_and_stop_commands_where_cores_fixture_execs_them(self):
+        fixture = json.loads((MODULE.parents[1] / 'tests/fixtures/contracts/runner-learn-interface.json')
+                             .read_text())
+        text = (MODULE.parents[1] / 'Dockerfile').read_text()
+        for source, target in (('runtime/learn.sh', fixture['entrypoint']),
+                               ('runtime/stop.sh', fixture['stop']['entrypoint'])):
+            self.assertIn(f'COPY --chmod=755 {source} {target}\n', text)
+
 
 class RepositoryKeyTests(unittest.TestCase):
     def test_accepts_repository_with_and_without_branch(self):

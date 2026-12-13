@@ -4,7 +4,7 @@
   "$defs": {
     "learnResultFile": {
       "title": "LearnResultFileV1",
-      "description": "What hatchward-learn writes to /run/hatchward/learn/result.json, at most 4096 bytes (fixtures/v1/runner-learn-interface.json). The runner reads it after the exec and copies code and docs into the terminal event's learn. Advisory: the agent runs as the same user and could rewrite it.",
+      "description": "What hatchward/learn writes to /run/hatchward/learn/result.json, at most 4096 bytes (fixtures/v1/runner-learn-interface.json). The runner reads it after the exec and copies code and docs into the terminal event's learn. Advisory: the agent runs as the same user and could rewrite it.",
       "type": "object",
       "additionalProperties": false,
       "required": ["code", "docs"],
