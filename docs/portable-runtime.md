@@ -1,6 +1,11 @@
-# Portable runtime (contract 3)
+# Portable runtime (contract 4)
 
-Contract-3 images expose an explicit `/usr/local/bin/hatchward/bootstrap`
+Contract 4 (v0.11.0) is contract 3 with every command under
+`/usr/local/bin/agent/` or `/usr/local/bin/hatchward/` and none at the old
+`/usr/local/bin/hatchward-*` and `agent-*` names. A runner refuses an image
+whose contract it doesn't run.
+
+Contract-4 images expose an explicit `/usr/local/bin/hatchward/bootstrap`
 entrypoint for the hosted runner. The standard image entrypoint still supports
 its existing Linux firewall/provisioning mode. The portable mode requires a
 Linux Docker engine (including the Linux VM provided by Docker Desktop on macOS)

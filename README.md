@@ -30,8 +30,10 @@ docker build -f claude/Dockerfile -t agent:claude .
 in case 9, a MITM proxy standing in for the runner's), plus `openssl` for case 9's
 throwaway CA.
 
-Contract-3 images add the [portable macOS/Linux runtime](docs/portable-runtime.md),
-selected explicitly by the hosted runner. The standard entrypoint documented
+Contract-4 images (v0.11.0 and later) add the [portable macOS/Linux runtime](docs/portable-runtime.md),
+selected explicitly by the hosted runner. Contract 4 is contract 3 with every
+command moved under `/usr/local/bin/agent/` or `/usr/local/bin/hatchward/`; a
+runner that knows only contract 3 refuses these images. The standard entrypoint documented
 below remains available for existing Linux launches.
 
 ## What a run looks like

@@ -91,6 +91,14 @@ class FeatureLabelTests(unittest.TestCase):
         self.assertEqual(self.features('claude/Dockerfile'),
                          [*base, 'stream-output', 'questions', 'workflow-outcome', 'workflow-learn'])
 
+    def test_the_base_declares_contract_4_and_ships_no_command_at_a_contract_3_path(self):
+        text = (MODULE.parents[1] / 'Dockerfile').read_text()
+        self.assertEqual(re.search(r'org\.hatchward\.agent\.contract="([^"]*)"', text).group(1), '4')
+        for path in ('Dockerfile', 'claude/Dockerfile'):
+            lines = (MODULE.parents[1] / path).read_text().splitlines()
+            code = '\n'.join(line for line in lines if not line.lstrip().startswith('#'))
+            self.assertIsNone(re.search(r'/usr/local/bin/(hatchward|agent)-', code), path)
+
 
 class RepositoryKeyTests(unittest.TestCase):
     def test_accepts_repository_with_and_without_branch(self):

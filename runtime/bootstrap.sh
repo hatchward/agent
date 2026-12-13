@@ -2,7 +2,7 @@
 # Never resolve privileged executables through the writable agent home.
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 unset PYTHONPATH PYTHONHOME ENV BASH_ENV
-# Trusted contract-3 startup. Never execute image CMD while privileged.
+# Trusted contract-4 startup. Never execute image CMD while privileged.
 set -euo pipefail
 set +x
 umask 077

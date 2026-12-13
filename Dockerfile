@@ -141,7 +141,10 @@ RUN useradd --uid 10002 --user-group --no-create-home --shell /usr/sbin/nologin 
     mkdir -p /hatchward-backing /hatchward-bounded && chmod 0700 /hatchward-backing && \
     chmod 0755 /usr/local/lib/hatchward/runtime
 
-# contract=3 adds portable execution; the standard entrypoint is preserved.
+# contract=4 is contract 3's portable execution with every command under
+# /usr/local/bin/agent/ or /usr/local/bin/hatchward/ (v0.11.0). A runner that
+# knows only contract 3's /usr/local/bin/hatchward-* paths refuses this image;
+# the standard entrypoint is preserved.
 # clone=1: portable hatchward/run clones a configured AGENT_REPO itself.
 # features: hatchward/configure accepts declaredEnv (declared-env) and companion
 # endpoints (endpoints), and the image carries ssh + hatchward/connect (ssh-client).
@@ -149,7 +152,7 @@ RUN useradd --uid 10002 --user-group --no-create-home --shell /usr/sbin/nologin 
 # SLOTS differs. See docs/portable-runtime.md for the portable launch contract.
 ARG HATCHWARD_SLOTS=48
 RUN grep -qx "SLOTS = ${HATCHWARD_SLOTS}" /usr/local/lib/hatchward/runtime/gateway.py
-LABEL org.hatchward.agent.contract="3" \
+LABEL org.hatchward.agent.contract="4" \
       org.hatchward.agent.clone="1" \
       org.hatchward.agent.features="declared-env,endpoints,ssh-client" \
       org.hatchward.agent.slots="${HATCHWARD_SLOTS}" \
