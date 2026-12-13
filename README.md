@@ -251,7 +251,7 @@ filtered like any other entry. Hostnames only, space or comma separated. In prox
 A layer image (`<cli>/`) builds `FROM` the base and adds exactly four
 things: `allow-domains.d/<cli>` with the hosts its CLI needs (and, if it needs fixed
 ranges, `allow-ranges.d/<cli>`), an `ENV AGENT_STAGE_VARS`
-line naming its credential variables (keep `GH_TOKEN`), `agent-<cli>.sh` as the CMD, built
+line naming its credential variables (keep `GH_TOKEN`), `<cli>/agent/<cli>.sh` as the CMD (installed at `/usr/local/bin/agent/<cli>`), built
 on `/usr/local/lib/hatchward/prompt.sh` (`agent_require_firewall`, `agent_resolve_prompt`,
 `agent_resolve_model`, `agent_resolve_secret`), and whatever trust or config file its CLI
 needs to run headless. The prompt goes to the CLI on stdin,

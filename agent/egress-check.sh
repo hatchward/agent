@@ -2,7 +2,7 @@
 # agent/egress-check: resolve every allowlisted hostname now and report, for
 # each address returned, whether the firewall in force would let it through.
 #
-#   docker exec -u root <container> agent/egress-check
+#   docker exec -u root <container> /usr/local/bin/agent/egress-check
 #
 # Root is needed to read the rules (iptables -C). An exact address is checked
 # against the kernel's rule set; anything else against the CIDRs agent/init-firewall

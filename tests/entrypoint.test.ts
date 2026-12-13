@@ -97,6 +97,7 @@ async function fixture(options: { git?: boolean; files?: string[] } = {}) {
   const script = join(fake.root, "entrypoint.sh");
   const text = await Bun.file(source).text();
   expect(text).toContain("/usr/local/bin/agent/init-firewall\n");
+  expect(text).toContain("/usr/local/bin/agent/firewall-refresh </dev/null");
   await Bun.write(
     script,
     text.replaceAll("/usr/local/bin/agent/", `${fake.dir}/`),

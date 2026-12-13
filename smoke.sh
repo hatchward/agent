@@ -63,7 +63,7 @@ cleanup() {
   # (case 9's proxy-ws/claude-proxy-ws/mise-proxy-ws); undo that as root,
   # inside a throwaway container, before the host tries to rm -rf $tmp —
   # otherwise the un-owned .keep files make cleanup itself fail. --entrypoint
-  # bypasses tini/agent-entrypoint (which would drop to the unprivileged
+  # bypasses tini and agent/entrypoint (which would drop to the unprivileged
   # agent user before running our command) so this actually runs as root.
   for ws in "$tmp/proxy-ws" "$tmp/claude-proxy-ws" "$tmp/mise-proxy-ws"; do
     [ -d "$ws" ] || continue

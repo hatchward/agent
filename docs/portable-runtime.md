@@ -165,7 +165,7 @@ agent ask a person one question on its board item, and gives the next run the
 answer (core's AG-UI stage 3 spec, §4.3). The runner reports the same feature
 name, and the scheduler offers questions only to a runner that reports it. If a
 manifest carries an answer and the image lacks the feature, the runner fails the
-run rather than drop the answer. Contract stays `3`: the feature is the gate.
+run rather than drop the answer. No contract bump: the feature is the gate.
 
 1. **Offered.** The manifest carries an optional `questions` object only when
    the run is offered questions. Without it, nothing below happens and the
@@ -207,7 +207,7 @@ The Claude image adds `workflow-outcome` to `org.hatchward.agent.features`. It
 lets a run work one stage of a board workflow and report one outcome, which
 Hatchward applies to the ticket (core's workflow stages spec, §4.3, §4.4, §6.2).
 The runner rejects a workflow offer whose cached image lacks the feature, so an
-older image never takes one. Contract stays `3`: the feature is the gate.
+older image never takes one. No contract bump: the feature is the gate.
 
 1. **The stage.** The manifest carries an optional `workflow` object only when
    the run works a stage: `stageId`, `stageName`, `role` (`architect`,
@@ -294,7 +294,7 @@ a learn step only to an image that declares the feature.
    600 s, with the rendered learn prompt on stdin:
 
    ```text
-   hatchward/learn --stage NAME --project NAME --outcome NAME|failed
+   /usr/local/bin/hatchward/learn --stage NAME --project NAME --outcome NAME|failed
      --repo OWNER/NAME --base BRANCH --learn-branch hatchward/learn/t-HEX8-HEX8
      --pr-title TITLE --ticket-url URL --run-url URL [--run-pr-url URL]
      [--docs-repo OWNER/NAME --docs-branch BRANCH --docs-file PATH.md]

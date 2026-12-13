@@ -99,6 +99,25 @@ class FeatureLabelTests(unittest.TestCase):
             code = '\n'.join(line for line in lines if not line.lstrip().startswith('#'))
             self.assertIsNone(re.search(r'/usr/local/bin/(hatchward|agent)-', code), path)
 
+    def test_every_command_is_installed_in_one_of_the_two_directories_and_called_from_there(self):
+        root = MODULE.parents[1]
+        targets = []
+        for path in ('Dockerfile', 'claude/Dockerfile'):
+            targets += re.findall(r'^COPY (?:--\S+ )*\S+ (/usr/local/bin/\S+)$', (root / path).read_text(), re.M)
+        self.assertGreaterEqual(len(targets), 19)
+        for target in targets:
+            if target != '/usr/local/bin/fuse2fs':
+                self.assertRegex(target, r'^/usr/local/bin/(agent|hatchward)/[a-z0-9-]+$')
+        called = re.findall(r'/usr/local/bin/(?:agent|hatchward)/[a-z0-9-]+',
+                            '\n'.join((root / path).read_text() for path in (
+                                'agent/entrypoint.sh', 'runtime/bootstrap.sh', 'runtime/learn.py',
+                                'runtime/configure.py', 'claude/managed-settings.json', 'lib/prompt.sh')))
+        for path in ('Dockerfile', 'claude/Dockerfile'):
+            called += re.findall(r'^(?:ENTRYPOINT|CMD) .*"(/usr/local/bin/[^"]+)"\]$', (root / path).read_text(), re.M)
+        self.assertGreaterEqual(len(set(called)), 9)
+        for command in called:
+            self.assertIn(command, targets)
+
     def test_the_base_installs_the_learn_and_stop_commands_where_cores_fixture_execs_them(self):
         fixture = json.loads((MODULE.parents[1] / 'tests/fixtures/contracts/runner-learn-interface.json')
                              .read_text())

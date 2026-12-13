@@ -247,7 +247,7 @@ user with auto-update disabled. `agent/claude`:
 
 ### What a CLI layer must supply
 
-`allow-domains.d/<cli>`, an `ENV AGENT_STAGE_VARS` line, `agent-<cli>.sh` built on
+`allow-domains.d/<cli>`, an `ENV AGENT_STAGE_VARS` line, `<cli>/agent/<cli>.sh` built on
 `lib/prompt.sh`, and its CLI's headless trust/config write. Codex (`codex/`, `:codex`) is the next
 layer: the Codex CLI is an npm package (node via mise at build time), headless is
 `codex exec --json --sandbox danger-full-access` (its own sandbox cannot run inside an
