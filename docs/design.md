@@ -69,7 +69,8 @@ smoke.sh                     real-container checks (CI and local)
 README.md                    operator contract
 claude/
   Dockerfile                 → ghcr.io/hatchward/agent:claude
-  agent-claude.sh            default CMD
+  agent/claude.sh            default CMD (/usr/local/bin/agent/claude)
+  agent/learn.sh             learn agent (/usr/local/bin/agent/learn)
   allow-domains.d/claude     api.anthropic.com, claude.ai
 tests/                       bun tests driving the scripts with recording fakes
 .github/workflows/ci.yml     check, build + smoke; publish on v* tags
@@ -221,7 +222,7 @@ repository's hooks and MCP configuration execute with the agent's credentials.
 `FROM ${BASE_IMAGE}` (default `agent:base`, the README's local build tag; the
 smoke workflow passes the tag it just built and the publish job will pass the published
 base by digest), Claude Code at a pinned `CLAUDE_VERSION` installed for the agent
-user with auto-update disabled. `agent-claude`:
+user with auto-update disabled. `agent/claude`:
 
 1. `agent_require_firewall`.
 2. Empty workspace → exit 2 (`pre-clone the workspace or set AGENT_REPO`).
