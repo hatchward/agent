@@ -412,7 +412,7 @@
     ]
   },
   "environment": {
-    "description": "The step is a second docker exec in the run's container: it has the container's environment and the /run/hatchward files hatchward/configure wrote, the egress proxy with the run's model and repository credentials, and nothing more. The runner adds nothing to the exec's environment beyond what hatchward/run had. The action bridge is closed: hatchward-outcome, hatchward-ask and every board action have no socket.",
+    "description": "The step is a second docker exec in the run's container: it has the container's environment and the /run/hatchward files hatchward/configure wrote, the egress proxy with the run's model and repository credentials, and nothing more. The runner adds nothing to the exec's environment beyond what hatchward/run had. The action bridge is closed: hatchward/outcome, hatchward/ask and every board action have no socket.",
     "runFiles": "/run/hatchward",
     "resultFile": "/run/hatchward/learn/result.json",
     "resultFileMaxBytes": 4096,
