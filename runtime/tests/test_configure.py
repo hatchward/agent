@@ -305,7 +305,7 @@ class WriteTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE((self.run_dir / name).stat().st_mode), 0o444)
         ssh_config = (self.run_dir / 'ssh_config').read_text()
         self.assertIn('Host ssh.github.com\n  HostName ssh.github.com\n  Port 443\n'
-                      '  ProxyCommand /usr/local/bin/hatchward-connect %h %p\n', ssh_config)
+                      '  ProxyCommand /usr/local/bin/hatchward/connect %h %p\n', ssh_config)
         self.assertIn('Host git.acme.example\n  HostName git.acme.example\n  Port 22\n', ssh_config)
         self.assertEqual(ssh_config.count('StrictHostKeyChecking yes'), 2)
         self.assertEqual(ssh_config.count(f'UserKnownHostsFile {self.run_dir}/known_hosts'), 2)

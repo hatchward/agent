@@ -1,12 +1,12 @@
 # Build context: only the image sources.
 *
 !Dockerfile
-!agent-entrypoint.sh
-!init-firewall.sh
-!firewall-refresh.sh
-!egress-check.sh
-!hatchward-ask.sh
-!hatchward-outcome.sh
+!agent/entrypoint.sh
+!agent/init-firewall.sh
+!agent/firewall-refresh.sh
+!agent/egress-check.sh
+!hatchward/ask.sh
+!hatchward/outcome.sh
 !lib/
 !allow-domains.d/
 !allow-ranges.d/

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# agent-egress-check: resolve every allowlisted hostname now and report, for
+# agent/egress-check: resolve every allowlisted hostname now and report, for
 # each address returned, whether the firewall in force would let it through.
 #
-#   docker exec -u root <container> agent-egress-check
+#   docker exec -u root <container> agent/egress-check
 #
 # Root is needed to read the rules (iptables -C). An exact address is checked
-# against the kernel's rule set; anything else against the CIDRs init-firewall
-# and agent-firewall-refresh loaded. One line per address on stdout:
+# against the kernel's rule set; anything else against the CIDRs agent/init-firewall
+# and agent/firewall-refresh loaded. One line per address on stdout:
 #
 #   ok         <host> <address> <covering rule>
 #   UNCOVERED  <host> <address>
@@ -23,7 +23,7 @@ AGENT_LIB_DIR="${AGENT_LIB_DIR:-/usr/local/lib/hatchward}"
 
 for f in firewall-domains firewall-seen firewall-iptables; do
   if [ ! -f "$AGENT_RUN_DIR/$f" ]; then
-    echo "agent-egress-check: $AGENT_RUN_DIR/$f is missing; no allowlist is in force" >&2
+    echo "agent/egress-check: $AGENT_RUN_DIR/$f is missing; no allowlist is in force" >&2
     exit 2
   fi
 done

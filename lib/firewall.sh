@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Shared egress-allowlist helpers. Sourced, not executed, by init-firewall (boot),
-# agent-firewall-refresh (the root background loop) and agent-egress-check
+# Shared egress-allowlist helpers. Sourced, not executed, by agent/init-firewall (boot),
+# agent/firewall-refresh (the root background loop) and agent/egress-check
 # (the debug probe). One definition of the address filter and of resolution,
 # so a refreshed address passes exactly the check a boot-time one did.
 #
-# State init-firewall leaves in $AGENT_RUN_DIR (root-owned) for the others:
+# State agent/init-firewall leaves in $AGENT_RUN_DIR (root-owned) for the others:
 #   firewall-domains    the effective hostname allowlist, one per line
 #   firewall-seen       every address or CIDR with an OUTPUT ACCEPT rule
 #   firewall-iptables   the iptables binary the rules were applied with

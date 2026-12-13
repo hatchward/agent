@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # agent/learn — the Claude image's learn agent (core's workflow stages spec
-# §6.3). hatchward-learn runs it from /workspace, after hatchward-stop ended
+# §6.3). hatchward/learn runs it from /workspace, after hatchward/stop ended
 # the run's agent, with the learn prompt on stdin: the project's learn prompt,
-# then the fixed `## Where to write`. hatchward-learn owns the checkouts, the
+# then the fixed `## Where to write`. hatchward/learn owns the checkouts, the
 # commits and the pushes; this only runs Claude Code.
 #
 # It resumes the run's own session (--continue from the workspace), so the
 # agent looks back at what it actually did. When the run left no session, it
 # starts a fresh one. It adds none of the run's platform sections: the outcome
 # is reported already, and the learn step has no board actions. It may edit
-# the two checkouts hatchward-learn made (--add-dir).
+# the two checkouts hatchward/learn made (--add-dir).
 #
 # Exit 2 is a contract error (nothing to run); anything else is claude's own.
 set -euo pipefail

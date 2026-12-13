@@ -49,7 +49,7 @@ def clone_repository(config, env):
 def workload_env(config):
     """The environment of the agent's process: the image's, the run's settings, the proxy and its CA.
 
-    hatchward-learn starts its agent with exactly this environment, and no other
+    hatchward/learn starts its agent with exactly this environment, and no other
     (workflow stages spec §6.3).
     """
     env = os.environ.copy()
@@ -133,7 +133,7 @@ def fetch_lessons(manifest, env):
     owner, name, branch, file = (docs.get(k) for k in ('owner', 'name', 'branch', 'file'))
     if not (isinstance(owner, str) and NAME.fullmatch(owner) and isinstance(name, str) and NAME.fullmatch(name)
             and valid_branch(branch, env) and valid_relative_file(file)):
-        print('hatchward-run: no lessons: the manifest\'s docs vault is invalid', file=sys.stderr)
+        print('hatchward/run: no lessons: the manifest\'s docs vault is invalid', file=sys.stderr)
         return
     deadline = time.monotonic() + LESSONS_SECONDS
     git_env = dict(env, GIT_TERMINAL_PROMPT='0')
@@ -150,20 +150,20 @@ def fetch_lessons(manifest, env):
                 result = subprocess.run(step, env=git_env, stdin=subprocess.DEVNULL, capture_output=True,
                                         timeout=remaining)
             except subprocess.TimeoutExpired:
-                print(f'hatchward-run: no lessons: the docs vault did not answer within {LESSONS_SECONDS} s',
+                print(f'hatchward/run: no lessons: the docs vault did not answer within {LESSONS_SECONDS} s',
                       file=sys.stderr)
                 return
             if result.returncode:
                 if step[3] == 'show':
-                    print(f'hatchward-run: no lessons: {file} is not on {branch}', file=sys.stderr)
+                    print(f'hatchward/run: no lessons: {file} is not on {branch}', file=sys.stderr)
                 else:
-                    print(f'hatchward-run: no lessons: the docs vault is unreachable ({failure_class(result.stderr)})',
+                    print(f'hatchward/run: no lessons: the docs vault is unreachable ({failure_class(result.stderr)})',
                           file=sys.stderr)
                 return
     body = strip_front_matter(result.stdout.decode('utf-8', errors='replace'))
     body = body.encode()[:LESSONS_MAX_BYTES].decode('utf-8', errors='ignore').strip()
     if not body:
-        print(f'hatchward-run: no lessons: {file} is empty', file=sys.stderr)
+        print(f'hatchward/run: no lessons: {file} is empty', file=sys.stderr)
         return
     (RUN / 'workload/lessons.md').write_text(body + '\n')
 
@@ -171,7 +171,7 @@ def fetch_lessons(manifest, env):
 def start_session():
     """Put the agent in a session of its own and record its id (workflow stages spec §6.3).
 
-    hatchward-stop kills that session before the learn step. setsid() fails for a
+    hatchward/stop kills that session before the learn step. setsid() fails for a
     process group leader; then a child takes the session, and this process only
     waits for it and passes its status on.
     """
@@ -198,7 +198,7 @@ def main():
     with path.open('xb') as output:
         output.write(manifest)
     path.chmod(0o600)
-    # Before the clone and the lessons fetch, so hatchward-stop also ends a run cancelled during them.
+    # Before the clone and the lessons fetch, so hatchward/stop also ends a run cancelled during them.
     start_session()
     env = workload_env(config)
     configure_git(env)
@@ -215,9 +215,9 @@ def cli():
     try:
         main()
     except CloneError as error:
-        sys.exit(f'hatchward-run: {error}')
+        sys.exit(f'hatchward/run: {error}')
     except Exception:
-        sys.exit('hatchward-run: workload preparation failed')
+        sys.exit('hatchward/run: workload preparation failed')
 
 
 if __name__ == '__main__':

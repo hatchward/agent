@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Egress firewall for the agent sandbox: default-DROP plus a hostname allowlist.
 #
-# Runs as root from agent-entrypoint before any agent code executes. The
+# Runs as root from agent/entrypoint before any agent code executes. The
 # allowlist is assembled from /etc/hatchward/allow-domains.d/* (one file per
 # image layer) plus AGENT_ALLOW_DOMAINS at runtime.
 #
@@ -32,12 +32,12 @@ AGENT_LIB_DIR="${AGENT_LIB_DIR:-/usr/local/lib/hatchward}"
 # shellcheck source=lib/firewall.sh
 . "$AGENT_LIB_DIR/firewall.sh"
 
-log() { echo "init-firewall: $*" >&2; }
+log() { echo "agent/init-firewall: $*" >&2; }
 fatal() { log "FATAL — $*"; exit 1; }
 verbose() { if [ "${AGENT_VERBOSE:-0}" = "1" ]; then log "$@"; fi; }
 
 mkdir -p "$AGENT_RUN_DIR"
-# State for agent-firewall-refresh is written only once this run's rules are
+# State for agent/firewall-refresh is written only once this run's rules are
 # applied; a restarted container must not inherit the previous run's.
 rm -f "$AGENT_RUN_DIR/firewall-domains" "$AGENT_RUN_DIR/firewall-seen" \
   "$AGENT_RUN_DIR/firewall-iptables" "$AGENT_RUN_DIR/github-meta.etag"
@@ -61,7 +61,7 @@ fi
 # allowlist is gathered — allow-domains.d and allow-ranges.d are both dead in
 # this mode — and Docker's embedded DNS resolver (127.0.0.11) is rejected
 # outright so a hostname lookup cannot leak a destination outside the proxy.
-# agent-entrypoint has already validated AGENT_CA_FILE and exported it (and
+# agent/entrypoint has already validated AGENT_CA_FILE and exported it (and
 # the client env vars) before this script runs.
 #
 # The URL is parsed and the host resolved BEFORE touching iptables at all, so
@@ -356,7 +356,7 @@ for _ in 1 2 3; do
 done
 [ "$ok" = 1 ] || log "WARNING — api.github.com unreachable after 3 tries; allowlist may be too tight or resolved addresses rotated"
 
-# Hand the effective allowlist and the loaded set to agent-firewall-refresh.
+# Hand the effective allowlist and the loaded set to agent/firewall-refresh.
 # Written last, so their presence means "these rules are in force".
 cp "$domains_file" "$AGENT_RUN_DIR/firewall-domains"
 cp "$addr_file" "$AGENT_RUN_DIR/firewall-seen"

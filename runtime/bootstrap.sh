@@ -15,7 +15,7 @@ chmod 0700 /hatchward-backing
 [ ! -e /hatchward-backing/quota.ext4 ]
 truncate -s "${HATCHWARD_DISK_MIB}M" /hatchward-backing/quota.ext4
 mke2fs -q -F -t ext4 -m 0 -O ^has_journal /hatchward-backing/quota.ext4
-mount.fuse3 hatchward-fuse2fs#/hatchward-backing/quota.ext4 /hatchward-bounded -o allow_other,default_permissions,fakeroot,nosuid,nodev,drop_privileges &
+mount.fuse3 /usr/local/bin/hatchward/fuse2fs#/hatchward-backing/quota.ext4 /hatchward-bounded -o allow_other,default_permissions,fakeroot,nosuid,nodev,drop_privileges &
 fuse_pid=$!
 for _ in $(seq 1 100); do
   mountpoint -q /hatchward-bounded && break
@@ -39,10 +39,10 @@ mkdir -m 0700 /run/hatchward/bridge
 mkdir -m 0755 /run/hatchward/workload
 chown 1000:1000 /run/hatchward/workload
 ln -s workload/manifest.json /run/hatchward/manifest.json
-# hatchward-run (as the agent) writes these; hatchward-stop and the prompt read them here.
+# hatchward/run (as the agent) writes these; hatchward/stop and the prompt read them here.
 ln -s workload/agent.sid /run/hatchward/agent.sid
 ln -s workload/lessons.md /run/hatchward/lessons.md
-# hatchward-learn (as the agent) writes its result here (workflow stages spec §6.3).
+# hatchward/learn (as the agent) writes its result here (workflow stages spec §6.3).
 mkdir -m 0755 /run/hatchward/learn
 chown 1000:1000 /run/hatchward/learn
 ln -s gateway/actions.sock /run/hatchward/actions.sock

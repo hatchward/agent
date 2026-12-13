@@ -6,11 +6,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/local/bin/hatchward-guardrail block-destructive-outside-cwd"
+            "command": "/usr/local/bin/hatchward/guardrail block-destructive-outside-cwd"
           },
           {
             "type": "command",
-            "command": "/usr/local/bin/hatchward-guardrail block-unreviewed-merge"
+            "command": "/usr/local/bin/hatchward/guardrail block-unreviewed-merge"
           }
         ]
       },
@@ -19,7 +19,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/local/bin/hatchward-guardrail lint-secrets"
+            "command": "/usr/local/bin/hatchward/guardrail lint-secrets"
           }
         ]
       }

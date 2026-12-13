@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# agent-firewall-refresh: keep the egress allowlist current for the life of a
+# agent/firewall-refresh: keep the egress allowlist current for the life of a
 # run.
 #
-# init-firewall resolves every allowlisted hostname once, at boot. GitHub's
+# agent/init-firewall resolves every allowlisted hostname once, at boot. GitHub's
 # DNS rotates between addresses that are not all in its published ranges (some
 # sit in Azure blocks that api.github.com/meta does not list), so a later
 # lookup can hand a client an address no rule covers, and the connection
-# times out. This root-owned loop, started by agent-entrypoint after the
+# times out. This root-owned loop, started by agent/entrypoint after the
 # firewall is up and before the privilege drop, re-resolves the same hostnames
 # every AGENT_FIREWALL_REFRESH seconds and appends an ACCEPT rule for any new
 # public address. A client's SYN retransmits while it waits, so a connection
@@ -34,7 +34,7 @@ META_EVERY=10
 # shellcheck source=lib/firewall.sh
 . "$AGENT_LIB_DIR/firewall.sh"
 
-log() { echo "agent-firewall-refresh: $*" >&2; }
+log() { echo "agent/firewall-refresh: $*" >&2; }
 fatal() { log "FATAL — $*"; exit 1; }
 
 for pair in "AGENT_FIREWALL_REFRESH=$interval" "AGENT_FIREWALL_RULE_CAP=$cap"; do
@@ -52,7 +52,7 @@ seen="$AGENT_RUN_DIR/firewall-seen"
 etag="$AGENT_RUN_DIR/github-meta.etag"
 dropped="$AGENT_RUN_DIR/firewall-refresh-dropped"
 for f in "$domains" "$seen" "$AGENT_RUN_DIR/firewall-iptables"; do
-  [ -f "$f" ] || fatal "$f is missing; init-firewall has not applied an allowlist"
+  [ -f "$f" ] || fatal "$f is missing; agent/init-firewall has not applied an allowlist"
 done
 IPT="$(cat "$AGENT_RUN_DIR/firewall-iptables")"
 : > "$dropped"

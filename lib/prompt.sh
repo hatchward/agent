@@ -8,7 +8,7 @@
 #   prompt  AGENT_PROMPT → AGENT_PROMPT_FILE → manifest .agent.prompt (+ task)
 #   model   AGENT_MODEL  → manifest .agent.model → none
 #   secret  $NAME        → $NAME_FILE → none
-# The manifest is what agent-entrypoint saved from a non-TTY stdin — the
+# The manifest is what agent/entrypoint saved from a non-TTY stdin — the
 # hatchward runner's execution manifest — at $AGENT_RUN_DIR/manifest.json.
 
 AGENT_RUN_DIR="${AGENT_RUN_DIR:-/run/hatchward}"
@@ -51,7 +51,7 @@ agent_resolve_prompt() {
 }
 
 # agent_render_lessons — the lessons a person merged into the project's docs
-# vault, which hatchward-run fetched into $AGENT_RUN_DIR/lessons.md (workflow
+# vault, which hatchward/run fetched into $AGENT_RUN_DIR/lessons.md (workflow
 # stages spec §6.3, O3). They follow the project's prompt, which on the
 # manifest path already ends with the stage's `## Stage instructions`. They are
 # instructions, like CLAUDE.md, so they are not quoted.
@@ -81,7 +81,7 @@ agent_render_sections() {
 # `## Earlier stages` quotes each earlier outcome's summary and details line by
 # line, so their text cannot start a section of its own, under a note that
 # they are a record, not instructions. `## How to finish` is the contract: the
-# branch, the outcomes the stage accepts, and hatchward-outcome.
+# branch, the outcomes the stage accepts, and hatchward/outcome.
 agent_render_workflow() {
   local manifest role
   manifest="$(agent_manifest_file)"
@@ -138,10 +138,10 @@ agent_render_workflow() {
       "",
       "  Report it with:",
       "",
-      "      hatchward-outcome <outcome> --summary \"What you did, in a few sentences\" [--pr <pull request URL>] [--details-file <path>]",
+      "      /usr/local/bin/hatchward/outcome <outcome> --summary \"What you did, in a few sentences\" [--pr <pull request URL>] [--details-file <path>]",
       "",
-      "  The summary (up to 4,000 characters) is posted on the board item. The details (a markdown file, up to 49,152 characters) are passed to the next stage in full and never posted. The whole request must encode to at most 64 KiB; if it is larger, hatchward-outcome says how much to cut. Give --pr whenever your work is in a pull request.",
-      "- If hatchward-outcome succeeds, stop: make no more changes and end your turn. If it says the socket could not be reached, run the same command again; reporting the same outcome twice is safe.",
+      "  The summary (up to 4,000 characters) is posted on the board item. The details (a markdown file, up to 49,152 characters) are passed to the next stage in full and never posted. The whole request must encode to at most 64 KiB; if it is larger, hatchward/outcome says how much to cut. Give --pr whenever your work is in a pull request.",
+      "- If hatchward/outcome succeeds, stop: make no more changes and end your turn. If it says the socket could not be reached, run the same command again; reporting the same outcome twice is safe.",
       "- A run that ends without reporting an outcome counts as failed and is retried.",
       "- Never merge a pull request and never move the board item yourself: Hatchward moves it from your outcome."
   ' "$manifest"
@@ -213,11 +213,11 @@ agent_render_questions() {
       "",
       "You can ask a person one question in this run. Ask only when you cannot continue without a decision or a fact that only a person can give, and that the task, the repository and your tools do not tell you. Run:",
       "",
-      "    hatchward-ask \"Your question, as plain text\"",
+      "    /usr/local/bin/hatchward/ask \"Your question, as plain text\"",
       "",
       "Hatchward posts the question as a comment on this board item and moves the item to wait for an answer. Write the question for a person reading the board: say what you need and why. Never ask anyone for a password, key or token.",
       "",
-      "If hatchward-ask succeeds, stop: make no more changes and end your turn. This run then ends, and a later run continues with the answer. That run starts afresh, so before you ask, save any work it needs the way your task says to keep work. If hatchward-ask fails, carry on without asking."
+      "If hatchward/ask succeeds, stop: make no more changes and end your turn. This run then ends, and a later run continues with the answer. That run starts afresh, so before you ask, save any work it needs the way your task says to keep work. If hatchward/ask fails, carry on without asking."
   ' "$manifest"
 }
 
@@ -270,7 +270,7 @@ agent_require_firewall() {
 }
 
 # agent_require_proxy_or_secret NAME — like agent_resolve_secret, but the
-# proxy-mode sentinel value is accepted only when init-firewall's own
+# proxy-mode sentinel value is accepted only when agent/init-firewall's own
 # proxy-mode marker file is present. Without the marker, a caller-set
 # sentinel (with no proxy actually running) must not be treated as a real
 # credential, so it is refused rather than silently forwarded.

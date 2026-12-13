@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeFakeBin, runScript } from "./lib/fakes";
 
-// hatchward-ask sends one `ask` action (core's AG-UI stage 3 spec §4.1) to the
+// hatchward/ask sends one `ask` action (core's AG-UI stage 3 spec §4.1) to the
 // runner's action socket. These tests stand a real HTTP server on a Unix
 // socket in the runner's place and run the script with the real curl and jq,
 // so the assertions are on the request the runner receives.
-const script = join(import.meta.dir, "../hatchward-ask.sh");
+const script = join(import.meta.dir, "../hatchward/ask.sh");
 const cleanups: (() => Promise<void> | void)[] = [];
 
 afterEach(async () => {
@@ -139,7 +139,7 @@ test("exits 1 with the runner's reason when the runner refuses the question", as
   expect(r.code).toBe(1);
   expect(r.stdout).toBe("");
   expect(r.stderr).toContain(
-    "hatchward-ask: the runner refused the question (HTTP 409: action rejected). A run can ask only once. Carry on without asking.",
+    "hatchward/ask: the runner refused the question (HTTP 409: action rejected). A run can ask only once. Carry on without asking.",
   );
   expect(f.received).toHaveLength(1);
 });
@@ -150,7 +150,7 @@ test("exits 2 and sends nothing when the run is not offered questions", async ()
   expect(r.code).toBe(2);
   expect(r.stdout).toBe("");
   expect(r.stderr).toContain(
-    "hatchward-ask: this run is not offered questions; carry on without asking",
+    "hatchward/ask: this run is not offered questions; carry on without asking",
   );
   expect(f.received).toHaveLength(0);
 });
@@ -159,7 +159,7 @@ test("exits 2 and sends nothing for an empty question", async () => {
   const f = await fixture();
   const r = await runScript(script, f.fake, f.env, { args: [" \n\t "] });
   expect(r.code).toBe(2);
-  expect(r.stderr).toContain("hatchward-ask: the question is empty");
+  expect(r.stderr).toContain("hatchward/ask: the question is empty");
   expect(f.received).toHaveLength(0);
 });
 
@@ -177,7 +177,7 @@ test("counts the 2,000-character limit in Unicode code points", async () => {
   });
   expect(over.code).toBe(2);
   expect(over.stderr).toContain(
-    "hatchward-ask: the question is 2001 characters; the limit is 2000",
+    "hatchward/ask: the question is 2001 characters; the limit is 2000",
   );
   expect(f.received).toHaveLength(1);
 });
@@ -187,13 +187,13 @@ test("exits 2 when there is no manifest or no action socket", async () => {
   const noSocket = await runScript(script, f.fake, f.env, { args: ["Q?"] });
   expect(noSocket.code).toBe(2);
   expect(noSocket.stderr).toContain(
-    `hatchward-ask: no action socket at ${f.socket}`,
+    `hatchward/ask: no action socket at ${f.socket}`,
   );
   await rm(join(f.work, "manifest.json"));
   const noManifest = await runScript(script, f.fake, f.env, { args: ["Q?"] });
   expect(noManifest.code).toBe(2);
   expect(noManifest.stderr).toContain(
-    `hatchward-ask: no execution manifest at ${join(f.work, "manifest.json")}`,
+    `hatchward/ask: no execution manifest at ${join(f.work, "manifest.json")}`,
   );
 });
 
