@@ -37,7 +37,7 @@ below remains available for existing Linux launches.
 ## What a run looks like
 
 `tini` → `agent-entrypoint` (root) → `setpriv` drops to `agent` with an empty capability
-bounding set → the command (`/usr/local/bin/agent/claude` by default, or whatever you pass; `agent-claude` still links to it).
+bounding set → the command (`/usr/local/bin/agent/claude` by default, or whatever you pass).
 
 The root phase, in order: apply the firewall; re-own `/workspace` if a `docker cp` or a
 foreign volume left it root-owned; save a non-TTY stdin as

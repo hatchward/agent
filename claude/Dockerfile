@@ -64,12 +64,10 @@ USER root
 
 COPY --chmod=644 claude/allow-domains.d/claude /etc/hatchward/allow-domains.d/claude
 # The agent commands live in one directory, off PATH: /usr/local/bin/agent/claude
-# is the CMD and /usr/local/bin/agent/learn the learn agent. agent-claude stays
-# as a link for anyone who still runs it by its released name.
+# is the CMD and /usr/local/bin/agent/learn the learn agent.
 RUN install -d -m 0755 /usr/local/bin/agent
 COPY --chmod=755 claude/agent/claude.sh /usr/local/bin/agent/claude
 COPY --chmod=755 claude/agent/learn.sh /usr/local/bin/agent/learn
-RUN ln -s agent/claude /usr/local/bin/agent-claude
 COPY claude/roles/ /usr/local/lib/hatchward/roles/
 RUN chmod 0755 /usr/local/lib/hatchward/roles && chmod 0644 /usr/local/lib/hatchward/roles/*.md
 COPY --chmod=755 claude/hatchward-guardrail.sh /usr/local/bin/hatchward-guardrail

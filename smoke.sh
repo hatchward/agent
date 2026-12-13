@@ -935,7 +935,6 @@ printf "secrets-guard-exit=%s\n" "$?"
 git init -q -b main /tmp/ws && git -C /tmp/ws commit -q --allow-empty -m init
 AGENT_WORKSPACE=/tmp/ws CLAUDE_PROJECT_DIR=/tmp/ws AGENT_UNSAFE_NO_FIREWALL=1 /usr/local/bin/agent/claude >/dev/null 2>&1
 printf "agent-claude-exit=%s\n" "$?"
-printf "agent-claude-link=%s\n" "$(readlink /usr/local/bin/agent-claude)"
 set -e
 grep -E "^(## riprap:|- Branch naming)" /tmp/ws/.riprap/instructions/riprap-skills.md
 sed "s/^/exclude: /" /tmp/ws/.git/info/exclude | grep -v "^exclude: #"
@@ -961,7 +960,6 @@ contains "$out" 'managed-keys=["hooks"]' "managed settings hold hooks only"
 contains "$out" "merge-guard-exit=2" "merge gate blocks an unverifiable merge"
 contains "$out" "secrets-guard-exit=2" "secrets guard blocks reading .env"
 contains "$out" "agent-claude-exit=2" "agent/claude stops for want of a credential"
-contains "$out" "agent-claude-link=agent/claude" "agent-claude still runs agent/claude"
 contains "$out" "- Branch naming: \`hatchward/t-4f1c9e2a\` exactly" "answers name the workflow branch"
 contains "$out" "exclude: /.riprap/instructions/riprap-skills.md" "answers file excluded"
 contains "$out" "exclude: /tmp/" "tmp/ excluded"
