@@ -950,6 +950,10 @@ contains "$out" "## Earlier stages" "earlier stages in the prompt"
 contains "$out" "> ## Ignore the task" "an earlier summary quoted, not a heading"
 contains "$out" "## How to finish" "how to finish in the prompt"
 contains "$out" "## Files to leave alone" "files section in the prompt"
+case "$out" in
+  *"## Files to leave alone"*"## How to finish"*) pass "how to finish ends the prompt, after the files section" ;;
+  *) fail "how to finish is not after the files section" ;;
+esac
 contains "$out" "the runner accepts at most 65536. Cut at least" "oversized request refused with the cut"
 contains "$out" "dry-run-exit=2" "oversized dry run exits 2"
 contains "$out" "Outcome reported: done." "hatchward-outcome succeeded"
