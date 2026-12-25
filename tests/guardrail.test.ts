@@ -60,7 +60,7 @@ test("runs the image's copy of the hook, passing the payload, its exit code and 
   }
 });
 
-test("does nothing for a hook agent-claude found the repository owns at start, which the riprap plugin runs", async () => {
+test("does nothing for a hook agent/claude found the repository owns at start, which the riprap plugin runs", async () => {
   const f = await fixture();
   const env = {
     ...f.env,

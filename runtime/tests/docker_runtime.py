@@ -10,9 +10,9 @@ import uuid
 name = 'hw-runtime-test-' + uuid.uuid4().hex[:10]
 image = sys.argv[1]
 size_mib = int(sys.argv[2]) if len(sys.argv) > 2 else 256
-# The Claude layer runs agent-claude; the base image runs bash.
+# The Claude layer runs /usr/local/bin/agent/claude; the base image runs bash.
 CLAUDE = json.loads(subprocess.run(['docker', 'image', 'inspect', image, '--format', '{{json .Config.Cmd}}'],
-                                   capture_output=True, check=True).stdout) == ['agent-claude']
+                                   capture_output=True, check=True).stdout) == ['/usr/local/bin/agent/claude']
 
 def docker(*args, data=None, check=True):
     p = subprocess.run(['docker', *args], input=data, capture_output=True, timeout=120)
@@ -273,7 +273,7 @@ print('PASS declared env, endpoint table, links, ssh_config via hatchward-connec
 endpoints_name = name + '-endpoints'
 try:
     labels = json.loads(docker('image', 'inspect', image, '--format', '{{json .Config.Labels}}').stdout)
-    # The Claude layer (CMD agent-claude) adds stream-output and questions; the base declares neither.
+    # The Claude layer (CMD agent/claude) adds stream-output and questions; the base declares neither.
     expected = 'declared-env,endpoints,ssh-client' + (',stream-output,questions' if CLAUDE else '')
     assert labels['org.hatchward.agent.features'] == expected, labels
     assert labels['org.hatchward.agent.slots'] == '48', labels
@@ -314,7 +314,7 @@ finally:
 # Output format (stream-output, AG-UI spec §6.2): hatchward-configure accepts only
 # AGENT_OUTPUT_FORMAT=stream-json, networkless included; hatchward-run hands it to the
 # image command and adds nothing to stdout. On the Claude image the command is the real
-# agent-claude, with a fake claude ahead of the real one on hatchward-run's PATH, so the
+# agent/claude, with a fake claude ahead of the real one on hatchward-run's PATH, so the
 # check covers the image's whole portable launch: stdout is exactly claude's lines, and
 # the flags are stream-json --verbose only when configured. Without the key the command
 # sees no AGENT_OUTPUT_FORMAT (the base) and claude gets --output-format json (Claude).
@@ -345,7 +345,7 @@ for configured in (True, False):
         if CLAUDE:
             docker('exec', '--user', '1000:1000', output_name, 'sh', '-c', FAKE_CLAUDE)
             command = ['-e', 'AGENT_PROMPT=hi', '-e', 'ANTHROPIC_API_KEY=test-key', output_name,
-                       'hatchward-run', 'agent-claude']
+                       'hatchward-run', '/usr/local/bin/agent/claude']
         else:
             command = [output_name, 'hatchward-run', '/usr/bin/python3', '-c', EMIT]
         out = docker('exec', '-i', *command, data=b'{"agent":{}}').stdout.decode()

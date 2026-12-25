@@ -15,7 +15,7 @@ set -euo pipefail
 
 AGENT_LIB_DIR="${AGENT_LIB_DIR:-/usr/local/lib/hatchward}"
 AGENT_WORKSPACE="${AGENT_WORKSPACE:-/workspace}"
-# shellcheck source=../lib/prompt.sh
+# shellcheck source=../../lib/prompt.sh
 # shellcheck disable=SC1091 # resolved at runtime from AGENT_LIB_DIR
 . "$AGENT_LIB_DIR/prompt.sh"
 
