@@ -34,7 +34,7 @@ ENV DISABLE_AUTOUPDATER=1 \
     AGENT_STAGE_VARS="GH_TOKEN ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN"
 
 # riprap, read-only under /opt/riprap. The image runs three of its guardrail
-# scripts itself, with the libraries they source (hatchward-guardrail): the
+# scripts itself, with the libraries they source (hatchward/guardrail): the
 # plugin runs them only from a repository that installed them.
 RUN git clone --quiet --depth 1 --branch "v${RIPRAP_VERSION}" \
       https://github.com/influpert/riprap /opt/riprap && \
@@ -63,14 +63,14 @@ RUN /home/agent/.local/bin/claude plugin marketplace add /opt/riprap && \
 USER root
 
 COPY --chmod=644 claude/allow-domains.d/claude /etc/hatchward/allow-domains.d/claude
-# The agent commands live in one directory, off PATH: /usr/local/bin/agent/claude
-# is the CMD and /usr/local/bin/agent/learn the learn agent.
-RUN install -d -m 0755 /usr/local/bin/agent
+# Commands live in the base's two directories, off PATH: /usr/local/bin/agent/claude
+# is the CMD, /usr/local/bin/agent/learn the learn agent, and
+# /usr/local/bin/hatchward/guardrail the managed hooks' command.
 COPY --chmod=755 claude/agent/claude.sh /usr/local/bin/agent/claude
 COPY --chmod=755 claude/agent/learn.sh /usr/local/bin/agent/learn
 COPY claude/roles/ /usr/local/lib/hatchward/roles/
 RUN chmod 0755 /usr/local/lib/hatchward/roles && chmod 0644 /usr/local/lib/hatchward/roles/*.md
-COPY --chmod=755 claude/hatchward-guardrail.sh /usr/local/bin/hatchward-guardrail
+COPY --chmod=755 claude/hatchward/guardrail.sh /usr/local/bin/hatchward/guardrail
 # Managed settings override every other settings file, so this one holds the
 # three guardrail hooks and nothing else (tests/guardrail.test.ts checks).
 # The directory is created first: COPY --chmod would give it the file's 0644,
@@ -78,7 +78,7 @@ COPY --chmod=755 claude/hatchward-guardrail.sh /usr/local/bin/hatchward-guardrai
 RUN install -d -m 0755 /etc/claude-code
 COPY --chmod=644 claude/managed-settings.json /etc/claude-code/managed-settings.json
 
-# stream-output (AG-UI run stream spec §6.2): hatchward-configure accepts
+# stream-output (AG-UI run stream spec §6.2): hatchward/configure accepts
 # AGENT_OUTPUT_FORMAT=stream-json, and agent/claude then runs
 # `claude -p --output-format stream-json --verbose`, so stdout carries only
 # Claude Code's newline-delimited JSON; every diagnostic goes to stderr. The
@@ -86,21 +86,21 @@ COPY --chmod=644 claude/managed-settings.json /etc/claude-code/managed-settings.
 # declares it.
 #
 # questions (core's AG-UI stage 3 spec §4.3): agent/claude's prompt carries the
-# manifest's `questions` (how to ask with hatchward-ask, and an earlier
+# manifest's `questions` (how to ask with hatchward/ask, and an earlier
 # question's answer, attributed to the board users who wrote it). The base
-# image has hatchward-ask but no prompt to put an answer in, so only this
+# image has hatchward/ask but no prompt to put an answer in, so only this
 # layer declares it.
 #
 # workflow-outcome (core's workflow stages spec §6.1, §6.2): agent/claude's
 # prompt carries the manifest's `workflow` (the stage, its role text from
-# roles/, earlier stages' outcomes, and how to finish with hatchward-outcome),
+# roles/, earlier stages' outcomes, and how to finish with hatchward/outcome),
 # and riprap runs the role. The runner rejects a workflow offer whose cached
 # image lacks it.
 #
 # workflow-learn (core's workflow stages spec §6.3): the base image's
-# hatchward-learn runs this layer's agent/learn for a stage's learn step, and
-# hatchward-run puts the vault's lessons in the prompt. The base image ships
-# hatchward-learn but has no learn agent, so only this layer declares it.
+# hatchward/learn runs this layer's agent/learn for a stage's learn step, and
+# hatchward/run puts the vault's lessons in the prompt. The base image ships
+# hatchward/learn but has no learn agent, so only this layer declares it.
 #
 # LABEL replaces the base's list: keep it the base's features plus
 # stream-output, questions, workflow-outcome and workflow-learn

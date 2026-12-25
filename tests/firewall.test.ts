@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { calls, makeFakeBin, runScript, sequence } from "./lib/fakes";
 
-const script = join(import.meta.dir, "../init-firewall.sh");
+const script = join(import.meta.dir, "../agent/init-firewall.sh");
 const libDir = join(import.meta.dir, "../lib");
-const refresher = join(import.meta.dir, "../firewall-refresh.sh");
+const refresher = join(import.meta.dir, "../agent/firewall-refresh.sh");
 // sleep is faked so the refresher's ticks run back to back (and so the getent
 // fake can tell which tick it is answering).
 const FAKES = ["ip", "iptables", "ip6tables", "getent", "curl", "sleep"];
@@ -83,7 +83,9 @@ test("AGENT_FIREWALL=0 skips every rule and leaves a marker for the CMD guard", 
   );
   expect(r.code).toBe(0);
   expect(r.stdout).toBe("");
-  expect(r.stderr).toContain("init-firewall: DISABLED via AGENT_FIREWALL=0");
+  expect(r.stderr).toContain(
+    "agent/init-firewall: DISABLED via AGENT_FIREWALL=0",
+  );
   expect(await calls(f.fake, "iptables")).toHaveLength(0);
   expect((await stat(join(f.runDir, "firewall-disabled"))).isFile()).toBe(true);
 });
@@ -97,7 +99,7 @@ test("a container with no non-loopback interface needs no firewall and exits 0",
   );
   expect(r.code).toBe(0);
   expect(r.stderr).toContain(
-    "init-firewall: no egress interface; firewall not required",
+    "agent/init-firewall: no egress interface; firewall not required",
   );
   expect(await calls(f.fake, "iptables")).toHaveLength(0);
   await expect(stat(join(f.runDir, "firewall-disabled"))).rejects.toThrow();
@@ -112,7 +114,7 @@ test("an interface without usable iptables is fatal with the named line", async 
   );
   expect(r.code).toBe(1);
   expect(r.stderr).toContain(
-    "init-firewall: FATAL — cannot use iptables (needs --cap-add=NET_ADMIN and a netfilter-capable kernel)",
+    "agent/init-firewall: FATAL — cannot use iptables (needs --cap-add=NET_ADMIN and a netfilter-capable kernel)",
   );
 });
 
@@ -176,10 +178,10 @@ test("addresses in private, loopback, link-local, CGNAT or multicast ranges are 
   );
   expect(accepted).toEqual(["140.82.1.1"]);
   expect(r.stderr).toContain(
-    "init-firewall: WARNING — dropping non-public address 192.168.65.254 for host.docker.internal",
+    "agent/init-firewall: WARNING — dropping non-public address 192.168.65.254 for host.docker.internal",
   );
   expect(r.stderr).toContain(
-    "init-firewall: WARNING — dropping non-public address 10.1.2.3 for evil.example",
+    "agent/init-firewall: WARNING — dropping non-public address 10.1.2.3 for evil.example",
   );
 });
 
@@ -196,7 +198,7 @@ test("AGENT_ALLOW_DOMAINS entries that are not hostnames are refused", async () 
     );
     expect(r.code).toBe(1);
     expect(r.stderr).toContain(
-      `init-firewall: FATAL — AGENT_ALLOW_DOMAINS entry '${bad}' is not a hostname`,
+      `agent/init-firewall: FATAL — AGENT_ALLOW_DOMAINS entry '${bad}' is not a hostname`,
     );
   }
 });
@@ -279,7 +281,7 @@ test("default policies flip to DROP only after every ACCEPT rule, then the canar
     .sort();
   expect(dns).toEqual(["tcp:192.168.65.7", "udp:192.168.65.7"]);
   expect(r.stdout).toBe("");
-  expect(r.stderr).toContain("init-firewall: default-DROP active");
+  expect(r.stderr).toContain("agent/init-firewall: default-DROP active");
 });
 
 test("a reachable example.com after lockdown is fatal: the firewall failed open", async () => {
@@ -294,7 +296,7 @@ test("a reachable example.com after lockdown is fatal: the firewall failed open"
   );
   expect(r.code).toBe(1);
   expect(r.stderr).toContain(
-    "init-firewall: FATAL — example.com is reachable; default-DROP is NOT in effect",
+    "agent/init-firewall: FATAL — example.com is reachable; default-DROP is NOT in effect",
   );
 });
 
@@ -311,7 +313,7 @@ test("a v6 default route without usable ip6tables is fatal", async () => {
   );
   expect(r.code).toBe(1);
   expect(r.stderr).toContain(
-    "init-firewall: FATAL — IPv6 default route present but ip6tables is unusable",
+    "agent/init-firewall: FATAL — IPv6 default route present but ip6tables is unusable",
   );
 });
 
@@ -379,7 +381,7 @@ test("a reachable example.com over IPv6 after lockdown is fatal", async () => {
   );
   expect(r.code).toBe(1);
   expect(r.stderr).toContain(
-    "init-firewall: FATAL — example.com is reachable over IPv6; default-DROP is NOT in effect",
+    "agent/init-firewall: FATAL — example.com is reachable over IPv6; default-DROP is NOT in effect",
   );
 });
 
@@ -424,7 +426,7 @@ test("shipped allow-ranges.d CIDRs are permitted, filtered, and survive a failed
     ["140.82.1.1", "140.82.112.0/20", "185.199.108.0/22"].sort(),
   );
   expect(r.stderr).toContain(
-    "init-firewall: WARNING — dropping non-public range 10.0.0.0/8 from github",
+    "agent/init-firewall: WARNING — dropping non-public range 10.0.0.0/8 from github",
   );
   expect(r.stderr).toContain(
     "could not fetch api.github.com/meta; relying on the shipped range snapshot",
@@ -436,7 +438,7 @@ test("shipped allow-ranges.d CIDRs are permitted, filtered, and survive a failed
 // gathered (allow-domains.d and AGENT_ALLOW_DOMAINS are dead in this mode),
 // Docker's embedded DNS is rejected outright, and three canaries prove the
 // lockdown actually holds before the marker file is written.
-// agent-entrypoint installs the CA and exports AGENT_CA_FILE before this
+// agent/entrypoint installs the CA and exports AGENT_CA_FILE before this
 // script runs — the positive canary reads it from the environment, same as
 // the real boot sequence.
 
@@ -574,7 +576,7 @@ test("proxy mode: an unresolvable proxy hostname is fatal", async () => {
   );
   expect(r.code).toBe(1);
   expect(r.stderr).toContain(
-    "init-firewall: FATAL — could not resolve proxy host 'proxy.internal.hatchward'",
+    "agent/init-firewall: FATAL — could not resolve proxy host 'proxy.internal.hatchward'",
   );
   expect(await calls(f.fake, "iptables")).toHaveLength(0);
 });
@@ -588,7 +590,7 @@ test("proxy mode: a malformed AGENT_PROXY_URL is fatal", async () => {
   );
   expect(r.code).toBe(1);
   expect(r.stderr).toContain(
-    "init-firewall: FATAL — AGENT_PROXY_URL 'not-a-url' is not a valid proxy URL",
+    "agent/init-firewall: FATAL — AGENT_PROXY_URL 'not-a-url' is not a valid proxy URL",
   );
 });
 
@@ -609,7 +611,7 @@ test("proxy mode: getent hosts example.com must fail; DNS still resolving is fat
   );
   expect(r.code).toBe(1);
   expect(r.stderr).toContain(
-    "init-firewall: FATAL — example.com resolved via DNS; proxy-mode lockdown is NOT in effect",
+    "agent/init-firewall: FATAL — example.com resolved via DNS; proxy-mode lockdown is NOT in effect",
   );
   await expect(stat(join(bug.runDir, "proxy-mode"))).rejects.toThrow();
 });
@@ -634,7 +636,7 @@ test("proxy mode: curl --noproxy '*' against an IPv4 literal must fail; success 
   );
   expect(r.code).toBe(1);
   expect(r.stderr).toContain(
-    "init-firewall: FATAL — 1.1.1.1 is reachable directly; proxy-mode lockdown is NOT in effect",
+    "agent/init-firewall: FATAL — 1.1.1.1 is reachable directly; proxy-mode lockdown is NOT in effect",
   );
 });
 
@@ -658,7 +660,7 @@ test("proxy mode: curl --noproxy '*' against an IPv6 literal must fail; success 
   );
   expect(r.code).toBe(1);
   expect(r.stderr).toContain(
-    "init-firewall: FATAL — [2606:4700:4700::1111] is reachable directly; proxy-mode lockdown is NOT in effect",
+    "agent/init-firewall: FATAL — [2606:4700:4700::1111] is reachable directly; proxy-mode lockdown is NOT in effect",
   );
 });
 
@@ -671,7 +673,7 @@ test("proxy mode: the positive canary through the proxy is fatal after 3 retries
   );
   expect(r.code).toBe(1);
   expect(r.stderr).toContain(
-    "init-firewall: FATAL — api.github.com is unreachable through the proxy after 3 tries; proxy-mode lockdown may be too tight",
+    "agent/init-firewall: FATAL — api.github.com is unreachable through the proxy after 3 tries; proxy-mode lockdown may be too tight",
   );
   const proxied = (await calls(f.fake, "curl")).filter((c) =>
     c.argv.includes("--proxy"),
@@ -711,7 +713,7 @@ test("boot logs the address count from each source and the meta outcome", async 
   );
   expect(ok.code).toBe(0);
   expect(ok.stderr).toContain(
-    "init-firewall: sources — 3 resolved, 1 from allow-ranges.d, 1 from api.github.com/meta (ok)",
+    "agent/init-firewall: sources — 3 resolved, 1 from allow-ranges.d, 1 from api.github.com/meta (ok)",
   );
 
   const g = await fixture({ base: "github.com\n" });
@@ -725,7 +727,7 @@ test("boot logs the address count from each source and the meta outcome", async 
   );
   expect(limited.code).toBe(0);
   expect(limited.stderr).toContain(
-    "init-firewall: sources — 1 resolved, 0 from allow-ranges.d, 0 from api.github.com/meta (rate-limited)",
+    "agent/init-firewall: sources — 1 resolved, 0 from allow-ranges.d, 0 from api.github.com/meta (rate-limited)",
   );
 });
 
@@ -741,7 +743,7 @@ test("AGENT_VERBOSE=1 logs each resolved address against its hostname", async ()
   );
   expect(r.code).toBe(0);
   expect(r.stderr).toContain(
-    "init-firewall: resolved github.com -> 20.250.119.67",
+    "agent/init-firewall: resolved github.com -> 20.250.119.67",
   );
 });
 
@@ -790,8 +792,8 @@ test("no refresher state is left with AGENT_FIREWALL=0, in proxy mode, or from a
   }
 });
 
-// --- agent-firewall-refresh ---------------------------------------------------
-// Each test boots the real init-firewall against the fakes, so the refresher
+// --- agent/firewall-refresh ---------------------------------------------------
+// Each test boots the real agent/init-firewall against the fakes, so the refresher
 // reads exactly the state a boot leaves, then runs the refresher for a fixed
 // number of ticks. Only the calls after the boot are the refresher's.
 
@@ -846,7 +848,7 @@ test("refresh: a new public address on the second tick gets an OUTPUT ACCEPT rul
     "-A OUTPUT -d 20.250.119.72 -j ACCEPT",
   ]);
   expect(r.stderr).toContain(
-    "agent-firewall-refresh: allowed 20.250.119.72 for api.github.com",
+    "agent/firewall-refresh: allowed 20.250.119.72 for api.github.com",
   );
   const seen = await readFile(join(f.runDir, "firewall-seen"), "utf8");
   expect(seen.trim().split("\n")).toContain("20.250.119.72");
@@ -888,7 +890,7 @@ test("refresh: answers in every non-public range add no rule and are reported on
   expect(r.code).toBe(0);
   expect(r.iptables).toHaveLength(0);
   for (const ip of bad) {
-    const line = `agent-firewall-refresh: WARNING — dropping non-public address ${ip} for evil.example`;
+    const line = `agent/firewall-refresh: WARNING — dropping non-public address ${ip} for evil.example`;
     expect(r.stderr.split(line)).toHaveLength(2);
   }
 });
@@ -968,7 +970,7 @@ test.each([
     expect(r.code).toBe(0);
     expect(r.iptables).toHaveLength(0);
     expect(r.stderr).toContain(
-      `agent-firewall-refresh: WARNING — api.github.com/meta fetch ${outcome}; keeping the current rules`,
+      `agent/firewall-refresh: WARNING — api.github.com/meta fetch ${outcome}; keeping the current rules`,
     );
     const seen = await readFile(join(f.runDir, "firewall-seen"), "utf8");
     expect(seen.trim().split("\n").sort()).toEqual(
@@ -1005,7 +1007,7 @@ test("refresh: AGENT_FIREWALL_REFRESH=0 disables it before any lookup", async ()
   );
   expect(r.code).toBe(0);
   expect(r.stderr).toContain(
-    "agent-firewall-refresh: disabled via AGENT_FIREWALL_REFRESH=0",
+    "agent/firewall-refresh: disabled via AGENT_FIREWALL_REFRESH=0",
   );
   expect(r.getent).toHaveLength(0);
   expect(r.iptables).toHaveLength(0);
@@ -1020,7 +1022,7 @@ test("refresh: refuses to run without boot state or with a malformed interval", 
   });
   expect(missing.code).toBe(1);
   expect(missing.stderr).toContain(
-    "init-firewall has not applied an allowlist",
+    "agent/init-firewall has not applied an allowlist",
   );
   const bad = await runScript(refresher, f.fake, {
     AGENT_RUN_DIR: f.runDir,
@@ -1029,6 +1031,6 @@ test("refresh: refuses to run without boot state or with a malformed interval", 
   });
   expect(bad.code).toBe(1);
   expect(bad.stderr).toContain(
-    "agent-firewall-refresh: FATAL — AGENT_FIREWALL_REFRESH '1m' must be a whole number",
+    "agent/firewall-refresh: FATAL — AGENT_FIREWALL_REFRESH '1m' must be a whole number",
   );
 });

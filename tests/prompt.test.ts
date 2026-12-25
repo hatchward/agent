@@ -208,7 +208,7 @@ test("agent_require_firewall refuses to continue when the firewall was disabled 
 // The runner hands the container the sentinel "hatchward-proxy-managed"
 // instead of a real credential, trusting the proxy to rewrite it. That value
 // must never be accepted as a real credential unless proxy mode is actually
-// active — init-firewall's own marker file, not just an env var a caller
+// active — agent/init-firewall's own marker file, not just an env var a caller
 // could set without a running proxy, is what proves that.
 
 const SENTINEL = "hatchward-proxy-managed";
@@ -315,7 +315,7 @@ async function promptWith(manifest: string, env: Record<string, string> = {}) {
 test("agent_resolve_prompt says nothing about questions when the run is not offered them", async () => {
   const r = await promptWith(MANIFEST);
   expect(r.code).toBe(0);
-  expect(r.stdout).not.toContain("hatchward-ask");
+  expect(r.stdout).not.toContain("hatchward/ask");
   expect(r.stdout).not.toContain("question");
 });
 
@@ -325,13 +325,15 @@ test("agent_resolve_prompt tells an offered run how and when to ask, and to stop
   expect(r.stdout).not.toContain(ANSWER_HEADING);
   const [before, section] = r.stdout.split(`\n${ASK_HEADING}\n`);
   expect(before).toEndWith('- labels: ["runner","v1"]\n');
-  expect(section).toContain('    hatchward-ask "Your question, as plain text"');
+  expect(section).toContain(
+    '    /usr/local/bin/hatchward/ask "Your question, as plain text"',
+  );
   expect(section).toContain("You can ask a person one question in this run.");
   expect(section).toContain("Never ask anyone for a password, key or token.");
   expect(section).toContain(
-    "If hatchward-ask succeeds, stop: make no more changes and end your turn.",
+    "If hatchward/ask succeeds, stop: make no more changes and end your turn.",
   );
-  expect(section).toContain("If hatchward-ask fails, carry on without asking.");
+  expect(section).toContain("If hatchward/ask fails, carry on without asking.");
 });
 
 test("agent_resolve_prompt quotes an answer's replies, attributed to the GitHub login and the Notion member", async () => {
@@ -543,7 +545,7 @@ test("agent_resolve_prompt says nothing about workflows when the run works no st
   expect(r.code).toBe(0);
   expect(r.stdout).not.toContain(STAGE_HEADING);
   expect(r.stdout).not.toContain(FINISH_HEADING);
-  expect(r.stdout).not.toContain("hatchward-outcome");
+  expect(r.stdout).not.toContain("hatchward/outcome");
   expect(r.stdout).toEndWith(FILES_SECTION);
 });
 
@@ -621,13 +623,13 @@ test("agent_resolve_prompt renders the stage, its role text and the earlier stag
   expect(how).toContain("- `done`: The pull request is open and green.");
   expect(how).toContain("- `needs_design`\n");
   expect(how).toContain(
-    '    hatchward-outcome <outcome> --summary "What you did, in a few sentences" [--pr <pull request URL>] [--details-file <path>]',
+    '    /usr/local/bin/hatchward/outcome <outcome> --summary "What you did, in a few sentences" [--pr <pull request URL>] [--details-file <path>]',
   );
   expect(how).toContain(
     "A run that ends without reporting an outcome counts as failed and is retried.",
   );
   expect(how).toContain(
-    "If hatchward-outcome succeeds, stop: make no more changes and end your turn.",
+    "If hatchward/outcome succeeds, stop: make no more changes and end your turn.",
   );
   expect(how).toContain(
     "Never merge a pull request and never move the board item yourself",
@@ -729,7 +731,7 @@ test("agent_resolve_prompt keeps single-line manifest fields on one line and she
 });
 
 // Lessons a person merged into the project's docs vault (workflow stages spec
-// §6.3, O3). hatchward-run fetches them into $AGENT_RUN_DIR/lessons.md; the
+// §6.3, O3). hatchward/run fetches them into $AGENT_RUN_DIR/lessons.md; the
 // prompt carries them right after the project's prompt, which already ends
 // with the stage's `## Stage instructions`, and before `## Task`.
 const LESSONS_HEADING = "## Lessons from earlier runs";
@@ -779,7 +781,7 @@ test("agent_resolve_prompt puts the lessons after an AGENT_PROMPT or AGENT_PROMP
   );
 });
 
-test("agent_resolve_prompt has no lessons section when hatchward-run fetched none", async () => {
+test("agent_resolve_prompt has no lessons section when hatchward/run fetched none", async () => {
   for (const lessons of [null, ""]) {
     const { f, env } = await promptWithLessons(lessons);
     const r = await runScript(f.wrapper, f.fake, env, {

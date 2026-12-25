@@ -91,6 +91,41 @@ class FeatureLabelTests(unittest.TestCase):
         self.assertEqual(self.features('claude/Dockerfile'),
                          [*base, 'stream-output', 'questions', 'workflow-outcome', 'workflow-learn'])
 
+    def test_the_base_declares_contract_4_and_ships_no_command_at_a_contract_3_path(self):
+        text = (MODULE.parents[1] / 'Dockerfile').read_text()
+        self.assertEqual(re.search(r'org\.hatchward\.agent\.contract="([^"]*)"', text).group(1), '4')
+        for path in ('Dockerfile', 'claude/Dockerfile'):
+            lines = (MODULE.parents[1] / path).read_text().splitlines()
+            code = '\n'.join(line for line in lines if not line.lstrip().startswith('#'))
+            self.assertIsNone(re.search(r'/usr/local/bin/(hatchward|agent)-', code), path)
+
+    def test_every_command_is_installed_in_one_of_the_two_directories_and_called_from_there(self):
+        root = MODULE.parents[1]
+        targets = []
+        for path in ('Dockerfile', 'claude/Dockerfile'):
+            targets += re.findall(r'^COPY (?:--\S+ )*\S+ (/usr/local/bin/\S+)$', (root / path).read_text(), re.M)
+        self.assertGreaterEqual(len(targets), 19)
+        for target in targets:
+            if target != '/usr/local/bin/fuse2fs':
+                self.assertRegex(target, r'^/usr/local/bin/(agent|hatchward)/[a-z0-9-]+$')
+        called = re.findall(r'/usr/local/bin/(?:agent|hatchward)/[a-z0-9-]+',
+                            '\n'.join((root / path).read_text() for path in (
+                                'agent/entrypoint.sh', 'runtime/bootstrap.sh', 'runtime/learn.py',
+                                'runtime/configure.py', 'claude/managed-settings.json', 'lib/prompt.sh')))
+        for path in ('Dockerfile', 'claude/Dockerfile'):
+            called += re.findall(r'^(?:ENTRYPOINT|CMD) .*"(/usr/local/bin/[^"]+)"\]$', (root / path).read_text(), re.M)
+        self.assertGreaterEqual(len(set(called)), 9)
+        for command in called:
+            self.assertIn(command, targets)
+
+    def test_the_base_installs_the_learn_and_stop_commands_where_cores_fixture_execs_them(self):
+        fixture = json.loads((MODULE.parents[1] / 'tests/fixtures/contracts/runner-learn-interface.json')
+                             .read_text())
+        text = (MODULE.parents[1] / 'Dockerfile').read_text()
+        for source, target in (('runtime/learn.sh', fixture['entrypoint']),
+                               ('runtime/stop.sh', fixture['stop']['entrypoint'])):
+            self.assertIn(f'COPY --chmod=755 {source} {target}\n', text)
+
 
 class RepositoryKeyTests(unittest.TestCase):
     def test_accepts_repository_with_and_without_branch(self):
@@ -305,7 +340,7 @@ class WriteTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE((self.run_dir / name).stat().st_mode), 0o444)
         ssh_config = (self.run_dir / 'ssh_config').read_text()
         self.assertIn('Host ssh.github.com\n  HostName ssh.github.com\n  Port 443\n'
-                      '  ProxyCommand /usr/local/bin/hatchward-connect %h %p\n', ssh_config)
+                      '  ProxyCommand /usr/local/bin/hatchward/connect %h %p\n', ssh_config)
         self.assertIn('Host git.acme.example\n  HostName git.acme.example\n  Port 22\n', ssh_config)
         self.assertEqual(ssh_config.count('StrictHostKeyChecking yes'), 2)
         self.assertEqual(ssh_config.count(f'UserKnownHostsFile {self.run_dir}/known_hosts'), 2)

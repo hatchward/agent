@@ -5,12 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeFakeBin, runScript } from "./lib/fakes";
 
-// hatchward-outcome reports a workflow stage's one outcome (core's workflow
+// hatchward/outcome reports a workflow stage's one outcome (core's workflow
 // stages spec §4.3, §6.2) to the runner's action socket. As in ask.test.ts, a
 // real HTTP server on a Unix socket stands in for the runner and the script
 // runs with the real curl and jq, so the assertions are on the request the
 // runner receives.
-const script = join(import.meta.dir, "../hatchward-outcome.sh");
+const script = join(import.meta.dir, "../hatchward/outcome.sh");
 const cleanups: (() => Promise<void> | void)[] = [];
 
 afterEach(async () => {
@@ -152,7 +152,7 @@ test("exits 2 and sends nothing when the run has no workflow", async () => {
   expect(r.code).toBe(2);
   expect(r.stdout).toBe("");
   expect(r.stderr).toContain(
-    "hatchward-outcome: this run works no workflow stage; there is no outcome to report",
+    "hatchward/outcome: this run works no workflow stage; there is no outcome to report",
   );
   expect(f.received).toHaveLength(0);
 });
@@ -164,14 +164,14 @@ test("exits 2 for a name that is malformed or not one of the stage's outcomes", 
   });
   expect(bad.code).toBe(2);
   expect(bad.stderr).toContain(
-    'hatchward-outcome: "Ready-To-Merge" is not an outcome name',
+    'hatchward/outcome: "Ready-To-Merge" is not an outcome name',
   );
   const unknown = await runScript(script, f.fake, f.env, {
     args: ["done", "--summary", "S"],
   });
   expect(unknown.code).toBe(2);
   expect(unknown.stderr).toContain(
-    "hatchward-outcome: done is not one of this stage's outcomes: ready_to_merge, changes_requested",
+    "hatchward/outcome: done is not one of this stage's outcomes: ready_to_merge, changes_requested",
   );
   expect(f.received).toHaveLength(0);
 });
@@ -188,7 +188,7 @@ test("exits 2 on usage errors: no name, no summary, an unknown option, a missing
     const r = await runScript(script, f.fake, f.env, { args });
     expect(r.code).toBe(2);
     expect(r.stderr).toContain(
-      "usage: hatchward-outcome <outcome> --summary <text> [--pr <url>] [--details-file <path>]",
+      "usage: hatchward/outcome <outcome> --summary <text> [--pr <url>] [--details-file <path>]",
     );
   }
   expect(f.received).toHaveLength(0);
@@ -200,13 +200,13 @@ test("checks the summary's 1–4,000 code points, the pull request URL and the d
     args: ["ready_to_merge", "--summary", " \n "],
   });
   expect(empty.code).toBe(2);
-  expect(empty.stderr).toContain("hatchward-outcome: the summary is empty");
+  expect(empty.stderr).toContain("hatchward/outcome: the summary is empty");
   const long = await runScript(script, f.fake, f.env, {
     args: ["ready_to_merge", "--summary", "🦆".repeat(4001)],
   });
   expect(long.code).toBe(2);
   expect(long.stderr).toContain(
-    "hatchward-outcome: the summary is 4001 characters; the limit is 4000",
+    "hatchward/outcome: the summary is 4001 characters; the limit is 4000",
   );
   const pr = await runScript(script, f.fake, f.env, {
     args: [
@@ -219,7 +219,7 @@ test("checks the summary's 1–4,000 code points, the pull request URL and the d
   });
   expect(pr.code).toBe(2);
   expect(pr.stderr).toContain(
-    "hatchward-outcome: --pr must be a pull request URL, https://github.com/<owner>/<repo>/pull/<number>",
+    "hatchward/outcome: --pr must be a pull request URL, https://github.com/<owner>/<repo>/pull/<number>",
   );
   const missing = await runScript(script, f.fake, f.env, {
     args: [
@@ -232,7 +232,7 @@ test("checks the summary's 1–4,000 code points, the pull request URL and the d
   });
   expect(missing.code).toBe(2);
   expect(missing.stderr).toContain(
-    `hatchward-outcome: cannot read the details file ${join(f.work, "nope.md")}`,
+    `hatchward/outcome: cannot read the details file ${join(f.work, "nope.md")}`,
   );
   const big = join(f.work, "big.md");
   await Bun.write(big, "x".repeat(49153));
@@ -241,7 +241,7 @@ test("checks the summary's 1–4,000 code points, the pull request URL and the d
   });
   expect(over.code).toBe(2);
   expect(over.stderr).toContain(
-    "hatchward-outcome: the details are 49153 characters; the limit is 49152",
+    "hatchward/outcome: the details are 49153 characters; the limit is 49152",
   );
   expect(f.received).toHaveLength(0);
 });
@@ -324,7 +324,7 @@ test("exits 1 with the runner's reason when the runner refuses the outcome", asy
   expect(r.code).toBe(1);
   expect(r.stdout).toBe("");
   expect(r.stderr).toContain(
-    "hatchward-outcome: the runner refused the outcome (HTTP 409: OUTCOME_ALREADY_REPORTED).",
+    "hatchward/outcome: the runner refused the outcome (HTTP 409: OUTCOME_ALREADY_REPORTED).",
   );
   expect(r.stderr).toContain(
     "Reporting the same outcome again is safe; a different one is refused once one is recorded.",
@@ -338,7 +338,7 @@ test("exits 2 when there is no manifest or no action socket", async () => {
   });
   expect(noSocket.code).toBe(2);
   expect(noSocket.stderr).toContain(
-    `hatchward-outcome: no action socket at ${f.socket}`,
+    `hatchward/outcome: no action socket at ${f.socket}`,
   );
   await rm(join(f.work, "manifest.json"));
   const noManifest = await runScript(script, f.fake, f.env, {
@@ -346,7 +346,7 @@ test("exits 2 when there is no manifest or no action socket", async () => {
   });
   expect(noManifest.code).toBe(2);
   expect(noManifest.stderr).toContain(
-    `hatchward-outcome: no execution manifest at ${join(f.work, "manifest.json")}`,
+    `hatchward/outcome: no execution manifest at ${join(f.work, "manifest.json")}`,
   );
 });
 
@@ -364,7 +364,7 @@ test("exits 1 with a retry hint when the socket is there but the request fails",
   expect(r.code).toBe(1);
   expect(r.stdout).toBe("");
   expect(r.stderr).toContain(
-    "hatchward-outcome: could not reach the action socket; the outcome was not reported. Run the same command again.",
+    "hatchward/outcome: could not reach the action socket; the outcome was not reported. Run the same command again.",
   );
 });
 
@@ -381,7 +381,7 @@ test("exits 2 and sends nothing when the manifest has no assignment or task id",
     });
     expect(r.code).toBe(2);
     expect(r.stderr).toContain(
-      "hatchward-outcome: the manifest has no assignmentId or task.externalTaskId",
+      "hatchward/outcome: the manifest has no assignmentId or task.externalTaskId",
     );
     expect(f.received).toEqual([]);
   }
@@ -406,7 +406,7 @@ test("never passes user text as a jq argument: inputs past the OS argument limit
   });
   expect(summary.code).toBe(2);
   expect(summary.stderr).toContain(
-    "hatchward-outcome: the summary is 1100000 characters; the limit is 4000",
+    "hatchward/outcome: the summary is 1100000 characters; the limit is 4000",
   );
   expect(f.received).toHaveLength(0);
 });
@@ -418,7 +418,7 @@ test("refuses a pull request URL or outcome name with a trailing newline, which 
   });
   expect(pr.code).toBe(2);
   expect(pr.stderr).toContain(
-    "hatchward-outcome: --pr must be a pull request URL",
+    "hatchward/outcome: --pr must be a pull request URL",
   );
   const name = await runScript(script, f.fake, f.env, {
     args: ["ready_to_merge\n", "--summary", "S"],

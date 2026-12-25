@@ -1,7 +1,7 @@
 # Contract fixtures
 
 Copied from [hatchward/core](https://github.com/hatchward/core) at commit
-`39097d252d5a76c10fdc175076b1c317a702d5a1`. Don't edit them here: copy them again
+`bd25cd67a8511984f4022c1537c719c6f412f5f5`. Don't edit them here: copy them again
 from core and update the commit.
 
 - `runner-learn-interface.json`: `packages/contracts/fixtures/v1/runner-learn-interface.json`, unchanged.

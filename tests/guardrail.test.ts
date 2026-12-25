@@ -6,9 +6,9 @@ import { makeFakeBin, runScript } from "./lib/fakes";
 
 // The Claude image runs three of riprap's guardrail hooks from managed settings
 // (core's workflow stages spec §6.2), because the riprap plugin runs them only
-// from a repository that installed them. hatchward-guardrail runs the image's
+// from a repository that installed them. hatchward/guardrail runs the image's
 // copy, or nothing when the repository has its own: the plugin runs that one.
-const script = join(import.meta.dir, "../claude/hatchward-guardrail.sh");
+const script = join(import.meta.dir, "../claude/hatchward/guardrail.sh");
 const settingsFile = join(import.meta.dir, "../claude/managed-settings.json");
 const cleanups: (() => Promise<void>)[] = [];
 
@@ -107,7 +107,7 @@ test("an unknown hook name is a non-blocking error, never exit 2", async () => {
   for (const args of [[], ["handoff-stop"], ["../../bin/sh"]]) {
     const r = await runScript(script, f.fake, f.env, { args, stdin: "{}" });
     expect(r.code).toBe(1);
-    expect(r.stderr).toContain("hatchward-guardrail: unknown guardrail");
+    expect(r.stderr).toContain("hatchward/guardrail: unknown guardrail");
   }
 });
 
@@ -124,11 +124,11 @@ test("managed settings hold the three guardrail hooks and nothing else", async (
         {
           type: "command",
           command:
-            "/usr/local/bin/hatchward-guardrail block-destructive-outside-cwd",
+            "/usr/local/bin/hatchward/guardrail block-destructive-outside-cwd",
         },
         {
           type: "command",
-          command: "/usr/local/bin/hatchward-guardrail block-unreviewed-merge",
+          command: "/usr/local/bin/hatchward/guardrail block-unreviewed-merge",
         },
       ],
     },
@@ -137,7 +137,7 @@ test("managed settings hold the three guardrail hooks and nothing else", async (
       hooks: [
         {
           type: "command",
-          command: "/usr/local/bin/hatchward-guardrail lint-secrets",
+          command: "/usr/local/bin/hatchward/guardrail lint-secrets",
         },
       ],
     },

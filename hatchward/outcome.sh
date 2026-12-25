@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# hatchward-outcome OUTCOME --summary TEXT [--pr URL] [--details-file PATH]
+# hatchward/outcome OUTCOME --summary TEXT [--pr URL] [--details-file PATH]
 # — report the one outcome of this run's workflow stage (core's workflow
 # stages spec §4.3, §6.2). `--summary -` reads the summary from stdin.
 #
 # The agent runs this. It sends one `outcome` action, a BoardActionRequestV1,
 # to the runner's action socket: POST /v1/actions over the Unix socket named
-# by HATCHWARD_ASSIGNMENT_ACTION_SOCKET, the same socket hatchward-ask uses.
+# by HATCHWARD_ASSIGNMENT_ACTION_SOCKET, the same socket hatchward/ask uses.
 # The runner scrubs the strings and forwards them. The scheduler records the
 # outcome and, when the run ends, moves the board item where the stage says.
 #
@@ -37,9 +37,9 @@ MAX_REQUEST=65536
 # The contract's patterns (core's integrations.schema.json, outcomeActionInput).
 NAME_PATTERN='^[a-z][a-z0-9_]{0,39}$'
 PR_PATTERN='^https://[Gg][Ii][Tt][Hh][Uu][Bb]\.[Cc][Oo][Mm]/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}/pull/[1-9][0-9]{0,9}$'
-USAGE="usage: hatchward-outcome <outcome> --summary <text> [--pr <url>] [--details-file <path>]"
+USAGE="usage: hatchward/outcome <outcome> --summary <text> [--pr <url>] [--details-file <path>]"
 
-fatal() { echo "hatchward-outcome: $*" >&2; exit 2; }
+fatal() { echo "hatchward/outcome: $*" >&2; exit 2; }
 usage() { fatal "$1"$'\n'"$USAGE"; }
 
 name="" summary="" summary_set=0 pr="" details_file="" details_set=0
@@ -148,13 +148,13 @@ status="$(curl -sS --unix-socket "$socket" --max-time 30 \
   -o "$body" -w '%{http_code}' \
   -H 'Content-Type: application/json' --data-binary @"$work/request" \
   http://actions/v1/actions)" || {
-  echo "hatchward-outcome: could not reach the action socket; the outcome was not reported. Run the same command again." >&2
+  echo "hatchward/outcome: could not reach the action socket; the outcome was not reported. Run the same command again." >&2
   exit 1
 }
 
 if [ "$status" != "202" ]; then
   reason="$(head -c 200 "$body" | tr -d '\r' | tr '\n' ' ' | sed 's/ *$//')"
-  echo "hatchward-outcome: the runner refused the outcome (HTTP $status${reason:+: $reason}). Reporting the same outcome again is safe; a different one is refused once one is recorded." >&2
+  echo "hatchward/outcome: the runner refused the outcome (HTTP $status${reason:+: $reason}). Reporting the same outcome again is safe; a different one is refused once one is recorded." >&2
   exit 1
 fi
 

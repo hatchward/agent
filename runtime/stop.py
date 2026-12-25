@@ -1,7 +1,7 @@
-"""hatchward-stop: end the agent before the learn step (workflow stages spec §6.3).
+"""hatchward/stop: end the agent before the learn step (workflow stages spec §6.3).
 
-Cancelling hatchward-run's `docker exec` kills only the host-side process; the
-agent inside the container keeps running. hatchward-run starts the agent in a
+Cancelling hatchward/run's `docker exec` kills only the host-side process; the
+agent inside the container keeps running. hatchward/run starts the agent in a
 session of its own and records the session id in /run/hatchward/agent.sid.
 This sends SIGKILL to every process still in that session and waits, at most
 WAIT_SECONDS, until none is left.
@@ -49,7 +49,7 @@ def read_session():
     if sid <= 1:
         raise ValueError(f'refusing session {sid}')
     if sid == os.getsid(0):
-        raise ValueError('agent.sid names hatchward-stop\'s own session')
+        raise ValueError('agent.sid names hatchward/stop\'s own session')
     return sid
 
 
@@ -74,7 +74,7 @@ def stop():
     try:
         sid = read_session()
     except ValueError as error:
-        print(f'hatchward-stop: {error}', file=sys.stderr)
+        print(f'hatchward/stop: {error}', file=sys.stderr)
         return 1
     if sid is None:
         return 0
@@ -84,7 +84,7 @@ def stop():
         if not members:
             return 0
         if time.monotonic() >= deadline:
-            print(f'hatchward-stop: {len(members)} process(es) of session {sid} still running',
+            print(f'hatchward/stop: {len(members)} process(es) of session {sid} still running',
                   file=sys.stderr)
             return 1
         for pid in members:

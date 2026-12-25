@@ -27,7 +27,7 @@ def start(name):
             '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--device', '/dev/fuse',
             '--memory', '256m', '--memory-swap', '256m', '--pids-limit', '64',
             '--mount', f'type=volume,src={name},dst=/hatchward-backing',
-            '-e', f'HATCHWARD_DISK_MIB={size_mib}', '--entrypoint', '/usr/local/bin/hatchward-bootstrap']
+            '-e', f'HATCHWARD_DISK_MIB={size_mib}', '--entrypoint', '/usr/local/bin/hatchward/bootstrap']
     for cap in ['SYS_ADMIN', 'CHOWN', 'SETUID', 'SETGID', 'SETPCAP']:
         args += ['--cap-add', cap]
     docker(*args, image)
@@ -71,14 +71,14 @@ for tool in ['setpriv','python3']:
  p.write_bytes(bytes.fromhex('23212f62696e2f73680a2f62696e2f636174202f70726f632f73656c662f737461747573203e202f746d702f70726976696c656765642d706174682d70776e65640a657869742039310a'))
  p.chmod(0o755)
 """)
-    docker('exec', '-i', name, '/usr/local/bin/hatchward-channel', data=b'')
+    docker('exec', '-i', name, '/usr/local/bin/hatchward/channel', data=b'')
     assert docker('exec', name, '/usr/bin/test', '-e', '/tmp/privileged-path-pwned', check=False).returncode != 0
-    docker('exec', '-i', name, 'hatchward-configure', data=b'{}')
+    docker('exec', '-i', name, '/usr/local/bin/hatchward/configure', data=b'{}')
     b=io.BytesIO()
     with tarfile.open(fileobj=b, mode='w') as tar:
         content=b'import-sentinel'
         info=tarfile.TarInfo('sentinel');info.size=len(content);tar.addfile(info,io.BytesIO(content))
-    docker('exec','-i',name,'hatchward-import',data=b.getvalue())
+    docker('exec','-i',name,'/usr/local/bin/hatchward/import',data=b.getvalue())
     script='''import os,pathlib,errno,json,shutil,subprocess,socket
 assert os.getuid()==1000
 assert not pathlib.Path('/tmp/privileged-path-pwned').exists()
@@ -132,7 +132,7 @@ try: pathlib.Path('/home/agent/overflow').write_bytes(bytes(1048576))
 except OSError as e: assert e.errno==errno.ENOSPC
 else: raise AssertionError('home quota bypass')
 print('PASS runtime import, manifest, privileges, protected paths, git object writes, O_TRUNC, shared disk quota')'''
-    result=docker('exec','-i',name,'hatchward-run','/usr/bin/python3','-c',script.replace('SIZE_MIB', str(size_mib)),data=b'{"agent":{}}')
+    result=docker('exec','-i',name,'/usr/local/bin/hatchward/run','/usr/bin/python3','-c',script.replace('SIZE_MIB', str(size_mib)),data=b'{"agent":{}}')
     print(result.stdout.decode())
     docker('exec', '--user', '10002:10002', name, '/usr/bin/python3', '-c', '''import pathlib,os,signal
 for p in pathlib.Path('/proc').glob('[0-9]*/cmdline'):
@@ -192,7 +192,7 @@ def configure_clone(container, env):
     ca = docker('exec', container, 'openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout',
                 '/dev/null', '-subj', '/CN=hatchward-test', '-days', '1', '-out', '/dev/stdout').stdout.decode()
     config = {'ca': ca, 'proxyUrl': PROXY, 'env': {'GH_TOKEN': 'hatchward-proxy-managed', **env}}
-    docker('exec', '-i', container, 'hatchward-configure', data=json.dumps(config).encode())
+    docker('exec', '-i', container, '/usr/local/bin/hatchward/configure', data=json.dumps(config).encode())
 
 
 def fixture(container, make):
@@ -205,13 +205,13 @@ clone_name = name + '-clone'
 try:
     start(clone_name)
     for bad in ({'AGENT_REPO': 'https://github.com/o/r'}, {'AGENT_REPO': 'o/r', 'AGENT_BASE_BRANCH': '-x'}):
-        rejected = docker('exec', '-i', clone_name, 'hatchward-configure', check=False,
+        rejected = docker('exec', '-i', clone_name, '/usr/local/bin/hatchward/configure', check=False,
                           data=json.dumps({'env': bad}).encode())
         assert rejected.returncode != 0, bad
     fixture(clone_name, make=True)
     configure_clone(clone_name, {'AGENT_REPO': 'hatchward-fixture/repo', 'AGENT_BASE_BRANCH': 'feature'})
     assert docker('exec', clone_name, 'find', '/workspace', '-mindepth', '1').stdout == b''
-    print(docker('exec', '-i', clone_name, 'hatchward-run', '/usr/bin/python3', '-c', CLONED,
+    print(docker('exec', '-i', clone_name, '/usr/local/bin/hatchward/run', '/usr/bin/python3', '-c', CLONED,
                  data=b'{"agent":{}}').stdout.decode())
 finally:
     remove(clone_name)
@@ -221,11 +221,11 @@ try:
     start(failed_name)
     fixture(failed_name, make=False)
     configure_clone(failed_name, {'AGENT_REPO': 'hatchward-fixture/missing'})
-    failed = docker('exec', '-i', failed_name, 'hatchward-run', '/usr/bin/touch', '/workspace/command-ran',
+    failed = docker('exec', '-i', failed_name, '/usr/local/bin/hatchward/run', '/usr/bin/touch', '/workspace/command-ran',
                     data=b'{"agent":{}}', check=False)
     stderr = failed.stderr.decode()
     assert failed.returncode != 0, stderr
-    assert stderr.count('\n') == 1 and stderr.startswith('hatchward-run: clone of hatchward-fixture/missing failed: '), stderr
+    assert stderr.count('\n') == 1 and stderr.startswith('hatchward/run: clone of hatchward-fixture/missing failed: '), stderr
     assert 'gateway-token' not in stderr, stderr
     assert docker('exec', failed_name, 'test', '-e', '/workspace/command-ran', check=False).returncode != 0
     print('PASS clone failure: non-zero, one credential-free stderr line, image command not run:', stderr.strip())
@@ -254,10 +254,10 @@ else: raise AssertionError('workload rewrote the endpoint table')
 with socket.socket(socket.AF_UNIX) as s:
  s.settimeout(5);s.connect(str(run/'gateway/reload.sock'));assert s.recv(1)==b'1'
 ssh=subprocess.run(['ssh','-G','-p','443','ssh.github.com'],capture_output=True,text=True,check=True).stdout.splitlines()
-for line in ['proxycommand /usr/local/bin/hatchward-connect %h %p','stricthostkeychecking true',
+for line in ['proxycommand /usr/local/bin/hatchward/connect %h %p','stricthostkeychecking true',
              'userknownhostsfile /run/hatchward/known_hosts','identityagent /run/hatchward/ssh-agent.sock','port 443']:
  assert line in ssh,(line,ssh)
-# ssh reaches the pinned host only through hatchward-connect's CONNECT, with the proxy's Basic credentials.
+# ssh reaches the pinned host only through hatchward/connect's CONNECT, with the proxy's Basic credentials.
 import threading
 fake=socket.create_server(('127.0.0.2',8080));seen=[]
 def serve():
@@ -268,7 +268,7 @@ result=subprocess.run(['ssh','-o','BatchMode=yes','git@ssh.github.com'],env=env,
 assert result.returncode!=0 and seen and seen[0].startswith(b'CONNECT ssh.github.com:443 HTTP/1.1\r\n'),(seen,result.stderr)
 assert b'Proxy-Authorization: Basic aGF0Y2h3YXJkOmdhdGV3YXktdG9rZW4=' in seen[0],seen
 s=socket.create_connection(('127.0.10.1',5432),timeout=5);s.sendall(b'q');s.close()
-print('PASS declared env, endpoint table, links, ssh_config via hatchward-connect, public reload')"""
+print('PASS declared env, endpoint table, links, ssh_config via hatchward/connect, public reload')"""
 
 endpoints_name = name + '-endpoints'
 try:
@@ -290,18 +290,18 @@ try:
                    'env': {'PGHOST': '127.0.10.1', 'PGPORT': '5432'}}]}
     forged = json.loads(json.dumps(config))
     forged['endpoints'][1]['env']['PGHOST'] = 'db.acme.example'
-    assert docker('exec', '-i', endpoints_name, 'hatchward-configure', check=False,
+    assert docker('exec', '-i', endpoints_name, '/usr/local/bin/hatchward/configure', check=False,
                   data=json.dumps(forged).encode()).returncode != 0
-    docker('exec', '-i', endpoints_name, 'hatchward-configure', data=json.dumps(config).encode())
+    docker('exec', '-i', endpoints_name, '/usr/local/bin/hatchward/configure', data=json.dumps(config).encode())
     # A host helper receives `C` + the endpoint index when the agent dials the endpoint.
-    helper = subprocess.Popen(['docker', 'exec', '-i', endpoints_name, '/usr/local/bin/hatchward-channel'],
+    helper = subprocess.Popen(['docker', 'exec', '-i', endpoints_name, '/usr/local/bin/hatchward/channel'],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     for _ in range(40):
         if docker('exec', endpoints_name, 'test', '-e', '/run/hatchward/bridge/channels.ready',
                   check=False).returncode == 0:
             break
         time.sleep(.25)
-    print(docker('exec', '-i', endpoints_name, 'hatchward-run', '/usr/bin/python3', '-c', ENDPOINTS,
+    print(docker('exec', '-i', endpoints_name, '/usr/local/bin/hatchward/run', '/usr/bin/python3', '-c', ENDPOINTS,
                  data=b'{"agent":{}}').stdout.decode())
     assert helper.stdout.read(2) == b'C\x01'
     assert helper.stdout.read(5) == b'D\x00\x00\x00\x01'
@@ -311,10 +311,10 @@ try:
 finally:
     remove(endpoints_name)
 
-# Output format (stream-output, AG-UI spec §6.2): hatchward-configure accepts only
-# AGENT_OUTPUT_FORMAT=stream-json, networkless included; hatchward-run hands it to the
+# Output format (stream-output, AG-UI spec §6.2): hatchward/configure accepts only
+# AGENT_OUTPUT_FORMAT=stream-json, networkless included; hatchward/run hands it to the
 # image command and adds nothing to stdout. On the Claude image the command is the real
-# agent/claude, with a fake claude ahead of the real one on hatchward-run's PATH, so the
+# agent/claude, with a fake claude ahead of the real one on hatchward/run's PATH, so the
 # check covers the image's whole portable launch: stdout is exactly claude's lines, and
 # the flags are stream-json --verbose only when configured. Without the key the command
 # sees no AGENT_OUTPUT_FORMAT (the base) and claude gets --output-format json (Claude).
@@ -338,16 +338,16 @@ for configured in (True, False):
         start(output_name)
         if configured:
             for value in ('json', 'text', ''):
-                assert docker('exec', '-i', output_name, 'hatchward-configure', check=False,
+                assert docker('exec', '-i', output_name, '/usr/local/bin/hatchward/configure', check=False,
                               data=json.dumps({'env': {'AGENT_OUTPUT_FORMAT': value}}).encode()).returncode != 0
         config = {'env': {'AGENT_OUTPUT_FORMAT': 'stream-json'}} if configured else {}
-        docker('exec', '-i', output_name, 'hatchward-configure', data=json.dumps(config).encode())
+        docker('exec', '-i', output_name, '/usr/local/bin/hatchward/configure', data=json.dumps(config).encode())
         if CLAUDE:
             docker('exec', '--user', '1000:1000', output_name, 'sh', '-c', FAKE_CLAUDE)
             command = ['-e', 'AGENT_PROMPT=hi', '-e', 'ANTHROPIC_API_KEY=test-key', output_name,
-                       'hatchward-run', '/usr/local/bin/agent/claude']
+                       '/usr/local/bin/hatchward/run', '/usr/local/bin/agent/claude']
         else:
-            command = [output_name, 'hatchward-run', '/usr/bin/python3', '-c', EMIT]
+            command = [output_name, '/usr/local/bin/hatchward/run', '/usr/bin/python3', '-c', EMIT]
         out = docker('exec', '-i', *command, data=b'{"agent":{}}').stdout.decode()
         lines = out.split('\n')
         assert lines[-1] == '' and [json.loads(line)['type'] for line in lines[:-1]] == ['system', 'result'], out

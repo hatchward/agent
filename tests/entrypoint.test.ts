@@ -10,7 +10,9 @@ import {
   sequence,
 } from "./lib/fakes";
 
-const script = join(import.meta.dir, "../agent-entrypoint.sh");
+// The entrypoint runs its siblings by full path (/usr/local/bin/agent/...); each
+// fixture runs a copy that points those paths at its fakes instead.
+const source = join(import.meta.dir, "../agent/entrypoint.sh");
 const cleanups: (() => Promise<void>)[] = [];
 
 afterEach(async () => {
@@ -92,6 +94,15 @@ async function fixture(options: { git?: boolean; files?: string[] } = {}) {
   const work = await mkdtemp(join(tmpdir(), "hatchward-entrypoint-"));
   cleanups.push(() => rm(fake.root, { force: true, recursive: true }));
   cleanups.push(() => rm(work, { force: true, recursive: true }));
+  const script = join(fake.root, "entrypoint.sh");
+  const text = await Bun.file(source).text();
+  expect(text).toContain("/usr/local/bin/agent/init-firewall\n");
+  expect(text).toContain("/usr/local/bin/agent/firewall-refresh </dev/null");
+  await Bun.write(
+    script,
+    text.replaceAll("/usr/local/bin/agent/", `${fake.dir}/`),
+  );
+  await chmod(script, 0o755);
   const workspace = join(work, "workspace");
   const home = join(work, "home");
   const runDir = join(work, "run");
@@ -100,7 +111,7 @@ async function fixture(options: { git?: boolean; files?: string[] } = {}) {
   await mkdir(runDir);
   if (options.git) await mkdir(join(workspace, ".git"));
   for (const f of options.files ?? []) await Bun.write(join(workspace, f), "");
-  return { fake, work, workspace, home, runDir };
+  return { fake, work, workspace, home, runDir, script };
 }
 
 function baseEnv(
@@ -116,7 +127,7 @@ function baseEnv(
 }
 
 async function run(
-  f: { fake: Awaited<ReturnType<typeof fixture>>["fake"] } & {
+  f: { fake: Awaited<ReturnType<typeof fixture>>["fake"]; script: string } & {
     workspace: string;
     home: string;
     runDir: string;
@@ -124,7 +135,7 @@ async function run(
   extra: Record<string, string> = {},
   options: { stdin?: string } = {},
 ) {
-  return runScript(script, f.fake, baseEnv(f, extra), {
+  return runScript(f.script, f.fake, baseEnv(f, extra), {
     args: ["final"],
     ...options,
   });
@@ -175,7 +186,7 @@ test("an empty workspace with no AGENT_REPO warns but still runs the command", a
   const r = await run(f);
   expect(r.code).toBe(0);
   expect(r.stderr).toContain(
-    "agent-entrypoint: WARNING — /workspace is empty and AGENT_REPO is unset; nothing to provision",
+    "agent/entrypoint: WARNING — /workspace is empty and AGENT_REPO is unset; nothing to provision",
   );
   expect(await calls(f.fake, "final")).toHaveLength(1);
 });
@@ -247,7 +258,7 @@ test("an AGENT_REPO that is not owner/name or an https URL is fatal before any n
     const r = await run(f, { AGENT_REPO: bad });
     expect(r.code).toBe(1);
     expect(r.stderr).toContain(
-      `agent-entrypoint: FATAL — AGENT_REPO '${bad}' must be owner/name or an https:// URL`,
+      `agent/entrypoint: FATAL — AGENT_REPO '${bad}' must be owner/name or an https:// URL`,
     );
     expect(await calls(f.fake, "git")).toHaveLength(0);
   }
@@ -260,7 +271,7 @@ test("an AGENT_REPO URL carrying credentials is fatal", async () => {
   });
   expect(r.code).toBe(1);
   expect(r.stderr).toContain(
-    "agent-entrypoint: FATAL — AGENT_REPO must not carry credentials; use GH_TOKEN_FILE",
+    "agent/entrypoint: FATAL — AGENT_REPO must not carry credentials; use GH_TOKEN_FILE",
   );
   expect(r.stderr).not.toContain("ghp_sentinel");
   expect(await calls(f.fake, "git")).toHaveLength(0);
@@ -272,7 +283,7 @@ test("an AGENT_WORKDIR that escapes the workspace is fatal", async () => {
     const r = await run(f, { AGENT_WORKDIR: bad });
     expect(r.code).toBe(1);
     expect(r.stderr).toContain(
-      `agent-entrypoint: FATAL — AGENT_WORKDIR '${bad}' must be a relative path inside /workspace`,
+      `agent/entrypoint: FATAL — AGENT_WORKDIR '${bad}' must be a relative path inside /workspace`,
     );
     expect(await calls(f.fake, "final")).toHaveLength(0);
   }
@@ -293,7 +304,7 @@ test("an AGENT_BASE_BRANCH that git refuses is fatal", async () => {
   const r = await run(f, { AGENT_REPO: "o/r", AGENT_BASE_BRANCH: "-x" });
   expect(r.code).toBe(1);
   expect(r.stderr).toContain(
-    "agent-entrypoint: FATAL — AGENT_BASE_BRANCH '-x' is not a valid branch name",
+    "agent/entrypoint: FATAL — AGENT_BASE_BRANCH '-x' is not a valid branch name",
   );
 });
 
@@ -411,7 +422,7 @@ test("AGENT_WORKDIR is where the command starts and CLAUDE_PROJECT_DIR follows i
   const final = await makeFakeBin(["final"], { final: "pwd" });
   cleanups.push(() => rm(final.root, { force: true, recursive: true }));
   const r = await runScript(
-    script,
+    f.script,
     f.fake,
     {
       ...baseEnv(f, { AGENT_WORKDIR: "apps/api" }),
@@ -437,7 +448,7 @@ test("HATCHWARD_ASSIGNMENT_ACTION_SOCKET passes through to the command untouched
 });
 
 // --- Proxy mode (contract 2) -------------------------------------------------
-// AGENT_PROXY_URL set: before init-firewall runs at all, the runner's CA must
+// AGENT_PROXY_URL set: before agent/init-firewall runs at all, the runner's CA must
 // be trusted and a set of client-specific env vars exported so every
 // downstream tool (git, gh, the final command) routes through the proxy and
 // trusts its MITM leaf. AGENT_CA_TRUST_DIR stands in for
@@ -473,7 +484,7 @@ function proxyEnv(
   });
 }
 
-test("proxy mode: the CA is installed before init-firewall and before the first setpriv", async () => {
+test("proxy mode: the CA is installed before agent/init-firewall and before the first setpriv", async () => {
   const f = await proxyFixture({ git: true });
   const r = await run(f, proxyEnv(f));
   expect(r.code).toBe(0);
@@ -521,7 +532,7 @@ test("proxy mode: a missing AGENT_CA_FILE is fatal before anything runs", async 
   const r = await run(f, env);
   expect(r.code).toBe(1);
   expect(r.stderr).toContain(
-    "agent-entrypoint: FATAL — AGENT_CA_FILE is required and must be readable when AGENT_PROXY_URL is set",
+    "agent/entrypoint: FATAL — AGENT_CA_FILE is required and must be readable when AGENT_PROXY_URL is set",
   );
   expect(await calls(f.fake, "final")).toHaveLength(0);
   expect(await calls(f.fake, "init-firewall")).toHaveLength(0);
@@ -535,7 +546,7 @@ test("proxy mode: an unreadable AGENT_CA_FILE is fatal before anything runs", as
   );
   expect(r.code).toBe(1);
   expect(r.stderr).toContain(
-    "agent-entrypoint: FATAL — AGENT_CA_FILE is required and must be readable when AGENT_PROXY_URL is set",
+    "agent/entrypoint: FATAL — AGENT_CA_FILE is required and must be readable when AGENT_PROXY_URL is set",
   );
   expect(await calls(f.fake, "final")).toHaveLength(0);
 });
@@ -547,7 +558,7 @@ test("proxy mode: a non-PEM AGENT_CA_FILE is fatal before anything runs", async 
   const r = await run(f, proxyEnv(f, { AGENT_CA_FILE: notPem }));
   expect(r.code).toBe(1);
   expect(r.stderr).toContain(
-    `agent-entrypoint: FATAL — AGENT_CA_FILE '${notPem}' is not a valid PEM certificate`,
+    `agent/entrypoint: FATAL — AGENT_CA_FILE '${notPem}' is not a valid PEM certificate`,
   );
   expect(await calls(f.fake, "final")).toHaveLength(0);
   expect(await calls(f.fake, "update-ca-certificates")).toHaveLength(0);
@@ -558,7 +569,7 @@ test("proxy mode: AGENT_FIREWALL=0 is refused", async () => {
   const r = await run(f, proxyEnv(f, { AGENT_FIREWALL: "0" }));
   expect(r.code).toBe(1);
   expect(r.stderr).toContain(
-    "agent-entrypoint: FATAL — AGENT_FIREWALL=0 is not allowed when AGENT_PROXY_URL is set",
+    "agent/entrypoint: FATAL — AGENT_FIREWALL=0 is not allowed when AGENT_PROXY_URL is set",
   );
   expect(await calls(f.fake, "final")).toHaveLength(0);
   expect(await calls(f.fake, "init-firewall")).toHaveLength(0);
@@ -570,7 +581,7 @@ test("proxy mode: a NO_PROXY carrying anything but loopback names is refused", a
     const r = await run(f, proxyEnv(f, { NO_PROXY: bad }));
     expect(r.code).toBe(1);
     expect(r.stderr).toContain(
-      `agent-entrypoint: FATAL — NO_PROXY '${bad}' must contain only loopback names when AGENT_PROXY_URL is set`,
+      `agent/entrypoint: FATAL — NO_PROXY '${bad}' must contain only loopback names when AGENT_PROXY_URL is set`,
     );
     expect(await calls(f.fake, "final")).toHaveLength(0);
   }
@@ -578,7 +589,7 @@ test("proxy mode: a NO_PROXY carrying anything but loopback names is refused", a
   const r = await run(f, proxyEnv(f, { no_proxy: "evil.example" }));
   expect(r.code).toBe(1);
   expect(r.stderr).toContain(
-    "agent-entrypoint: FATAL — NO_PROXY 'evil.example' must contain only loopback names when AGENT_PROXY_URL is set",
+    "agent/entrypoint: FATAL — NO_PROXY 'evil.example' must contain only loopback names when AGENT_PROXY_URL is set",
   );
 });
 
@@ -594,7 +605,7 @@ test("proxy mode: AGENT_ALLOW_DOMAINS is ignored with a warning, not a fatal err
   const r = await run(f, proxyEnv(f, { AGENT_ALLOW_DOMAINS: "extra.example" }));
   expect(r.code).toBe(0);
   expect(r.stderr).toContain(
-    "agent-entrypoint: WARNING — AGENT_ALLOW_DOMAINS is ignored when AGENT_PROXY_URL is set (proxy allowlist is enforced by the runner)",
+    "agent/entrypoint: WARNING — AGENT_ALLOW_DOMAINS is ignored when AGENT_PROXY_URL is set (proxy allowlist is enforced by the runner)",
   );
 });
 
@@ -713,7 +724,7 @@ test("setup: runs after the tree is synced and git is configured, in the project
   const r = await run(f, SETUP_ENV);
   expect(r.code).toBe(0);
   expect(r.stderr).toContain(
-    "agent-entrypoint: running project setup: bin/setup --quiet",
+    "agent/entrypoint: running project setup: bin/setup --quiet",
   );
   const seq = (await sequence(f.fake)).map(
     (s) => `${s.name} ${s.argv.join(" ")}`,
@@ -795,7 +806,7 @@ test("setup: a non-zero exit aborts the boot with exit 3", async () => {
   const r = await run(f, { ...SETUP_ENV, FAKE_SETUP_EXIT: "5" });
   expect(r.code).toBe(3);
   expect(r.stderr).toContain(
-    "agent-entrypoint: FATAL — setup failed (exit 5): bin/setup --quiet",
+    "agent/entrypoint: FATAL — setup failed (exit 5): bin/setup --quiet",
   );
   expect(await calls(f.fake, "final")).toHaveLength(0);
 });
@@ -808,9 +819,9 @@ test("setup: a timeout aborts the boot with exit 3", async () => {
     FAKE_SETUP_SLEEP: "5",
   });
   expect(r.code).toBe(3);
-  expect(r.stderr).toContain("agent-entrypoint: setup timed out after 1s");
+  expect(r.stderr).toContain("agent/entrypoint: setup timed out after 1s");
   expect(r.stderr).toContain(
-    "agent-entrypoint: FATAL — setup failed (exit 124): bin/setup --quiet",
+    "agent/entrypoint: FATAL — setup failed (exit 124): bin/setup --quiet",
   );
   expect(await calls(f.fake, "final")).toHaveLength(0);
 }, 20_000);
@@ -836,7 +847,7 @@ test("setup: an absolute, escaping, missing or non-executable path is refused by
     const f = await setupFixture({ mode });
     const r = await run(f, { AGENT_REPO: "o/r", AGENT_SETUP: cmd });
     expect(r.code).toBe(1);
-    expect(r.stderr).toContain(`agent-entrypoint: FATAL — ${line}`);
+    expect(r.stderr).toContain(`agent/entrypoint: FATAL — ${line}`);
     expect(await calls(f.fake, "setup-probe")).toHaveLength(0);
     expect(await calls(f.fake, "final")).toHaveLength(0);
   }
@@ -847,7 +858,7 @@ test("setup: a malformed AGENT_SETUP_TIMEOUT is refused", async () => {
   const r = await run(f, { ...SETUP_ENV, AGENT_SETUP_TIMEOUT: "10m" });
   expect(r.code).toBe(1);
   expect(r.stderr).toContain(
-    "agent-entrypoint: FATAL — AGENT_SETUP_TIMEOUT '10m' must be a positive number of seconds",
+    "agent/entrypoint: FATAL — AGENT_SETUP_TIMEOUT '10m' must be a positive number of seconds",
   );
 });
 
@@ -856,7 +867,7 @@ test("setup: skipped with a log line in provided-workspace mode", async () => {
   const r = await run(f, { AGENT_SETUP: "bin/setup" });
   expect(r.code).toBe(0);
   expect(r.stderr).toContain(
-    "agent-entrypoint: AGENT_SETUP is ignored in provided-workspace mode (AGENT_REPO is unset)",
+    "agent/entrypoint: AGENT_SETUP is ignored in provided-workspace mode (AGENT_REPO is unset)",
   );
   expect(await calls(f.fake, "setup-probe")).toHaveLength(0);
   expect(await calls(f.fake, "final")).toHaveLength(1);
@@ -882,7 +893,7 @@ test("setup: proxy mode hands the proxy environment to the script", async () => 
 function refresherLaunch(argv: string[] | undefined) {
   expect(argv?.[0]).toBe("env");
   expect(argv?.[1]).toBe("-i");
-  expect(argv?.at(-1)).toBe("agent-firewall-refresh");
+  expect(argv?.at(-1)).toMatch(/\/firewall-refresh$/);
   return Object.fromEntries(
     (argv ?? [])
       .slice(2, -1)
@@ -941,7 +952,7 @@ test("no refresher without an allowlist in force, with AGENT_FIREWALL=0, or with
     expect(await calls(f.fake, "setsid")).toHaveLength(0);
     if (extra.AGENT_FIREWALL_REFRESH === "0") {
       expect(r.stderr).toContain(
-        "agent-entrypoint: firewall refresh disabled via AGENT_FIREWALL_REFRESH=0",
+        "agent/entrypoint: firewall refresh disabled via AGENT_FIREWALL_REFRESH=0",
       );
     }
   }
@@ -959,7 +970,7 @@ test("a malformed AGENT_FIREWALL_REFRESH is fatal before the firewall runs", asy
   const r = await run(f, { AGENT_FIREWALL_REFRESH: "-5" });
   expect(r.code).toBe(1);
   expect(r.stderr).toContain(
-    "agent-entrypoint: FATAL — AGENT_FIREWALL_REFRESH '-5' must be a whole number of seconds",
+    "agent/entrypoint: FATAL — AGENT_FIREWALL_REFRESH '-5' must be a whole number of seconds",
   );
   expect(await calls(f.fake, "init-firewall")).toHaveLength(0);
 });

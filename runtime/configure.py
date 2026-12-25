@@ -17,7 +17,7 @@ SENTINEL = 'hatchward-proxy-managed'
 # Per-secret sentinel: derived from the secret's name, not the env name it is bound to (spec §5.3).
 DECLARED_SENTINEL = re.compile(r'hatchward-secret-[a-z][a-z0-9_]{1,63}')
 ALLOWED = {'GH_TOKEN', 'GITHUB_TOKEN', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'}
-# Real (non-sentinel) values naming the repository hatchward-run clones.
+# Real (non-sentinel) values naming the repository hatchward/run clones.
 REPOSITORY_KEYS = {'AGENT_REPO', 'AGENT_BASE_BRANCH'}
 REPOSITORY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+')
 # The output format the image CMD writes to stdout (stream-output feature, AG-UI spec §6.2).
@@ -226,7 +226,7 @@ def ssh_files(endpoints, run=RUN):
             known.extend(f'{pattern} {key}' for key in entry['hostKeys'])
             lines = blocks.setdefault(host, [
                 f'Host {host}', f'  HostName {host}',
-                '  ProxyCommand /usr/local/bin/hatchward-connect %h %p',
+                '  ProxyCommand /usr/local/bin/hatchward/connect %h %p',
                 f'  UserKnownHostsFile {run}/known_hosts', '  GlobalKnownHostsFile /dev/null',
                 '  StrictHostKeyChecking yes', '  UpdateHostKeys no'])
             if 'unix' in endpoint['listen'] and not any('IdentityAgent' in line for line in lines):
@@ -283,7 +283,7 @@ def main():
     if endpoints:
         write_endpoints(endpoints, RUN)
         reload_gateway(RUN / 'gateway/reload.sock')
-    # Last, so a failed reload leaves no configuration for hatchward-run to start from.
+    # Last, so a failed reload leaves no configuration for hatchward/run to start from.
     (RUN / 'config.json').write_text(json.dumps({'proxyUrl': proxy, 'env': env}))
     (RUN / 'config.json').chmod(0o444)
 
@@ -292,4 +292,4 @@ if __name__ == '__main__':
     try:
         main()
     except Exception:
-        sys.exit('hatchward-configure: invalid or unavailable runtime configuration')
+        sys.exit('hatchward/configure: invalid or unavailable runtime configuration')

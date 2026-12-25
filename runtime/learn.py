@@ -1,6 +1,6 @@
-"""hatchward-learn: the learn step after a workflow run (workflow stages spec §6.3).
+"""hatchward/learn: the learn step after a workflow run (workflow stages spec §6.3).
 
-The runner runs it once, in the run's container, after hatchward-stop and
+The runner runs it once, in the run's container, after hatchward/stop and
 before cleanup, with the run's proxy, token and environment and nothing more.
 It gives the image's learn agent (agent/learn) two clean checkouts:
 
@@ -91,7 +91,7 @@ FLAGS = ('--stage', '--outcome', '--project', '--repo', '--base', '--learn-branc
 REQUIRED = ('--stage', '--project', '--outcome', '--repo', '--base', '--learn-branch', '--pr-title',
             '--ticket-url', '--run-url')
 DOCS_FLAGS = ('--docs-repo', '--docs-branch', '--docs-file')
-USAGE = ('usage: hatchward-learn --stage <name> --project <name> --outcome <name|failed> '
+USAGE = ('usage: hatchward/learn --stage <name> --project <name> --outcome <name|failed> '
          '--repo <owner/name> --base <branch> --learn-branch <branch> --pr-title <title> '
          '--ticket-url <url> --run-url <url> [--run-pr-url <url>] '
          '[--docs-repo <owner/name> --docs-branch <branch> --docs-file <file>] < prompt')
@@ -486,7 +486,7 @@ def end_session(process, grace=True):
             alive = True
         except (ProcessLookupError, PermissionError):
             pass  # gone, or only the unreaped leader is left
-        # Processes that left the group but not the session (hatchward-stop's rule).
+        # Processes that left the group but not the session (hatchward/stop's rule).
         for member in stop.session_members(pid) if stop.PROC.is_dir() else []:
             try:
                 os.kill(member, sig)
@@ -523,7 +523,7 @@ def run_agent(prompt, env, deadline):
         end_session(process, grace=False)
         return status
     except subprocess.TimeoutExpired:
-        print('hatchward-learn: the agent ran out of time; keeping what it changed', file=sys.stderr)
+        print('hatchward/learn: the agent ran out of time; keeping what it changed', file=sys.stderr)
         end_session(process)
         return process.wait()
 
@@ -544,16 +544,16 @@ def write_result(result):
 def learn(argv, stdin):
     started = time.monotonic()
     if not os.access(AGENT, os.X_OK):
-        print('hatchward-learn: this image has no learn agent (agent/learn)', file=sys.stderr)
+        print('hatchward/learn: this image has no learn agent (agent/learn)', file=sys.stderr)
         return 2
     try:
         args = parse_args(argv)
     except Usage as error:
-        print(f'hatchward-learn: {error}\n{USAGE}', file=sys.stderr)
+        print(f'hatchward/learn: {error}\n{USAGE}', file=sys.stderr)
         return 1
     prompt = stdin.read(PROMPT_MAX_BYTES + 1)
     if len(prompt) > PROMPT_MAX_BYTES:
-        print(f'hatchward-learn: the prompt exceeds {PROMPT_MAX_BYTES} bytes', file=sys.stderr)
+        print(f'hatchward/learn: the prompt exceeds {PROMPT_MAX_BYTES} bytes', file=sys.stderr)
         return 1
     config = json.loads((RUN / 'config.json').read_text())
     env = workload.workload_env(config)
@@ -565,7 +565,7 @@ def learn(argv, stdin):
     code_result = {'state': 'skipped'}
     code = Checkout(git, WORK / 'code', args['--repo'])
     if code.fetch(args['--base']) is not None:
-        print(f'hatchward-learn: cannot fetch {args["--base"]} from {args["--repo"]}', file=sys.stderr)
+        print(f'hatchward/learn: cannot fetch {args["--base"]} from {args["--repo"]}', file=sys.stderr)
         shutil.rmtree(code.path, ignore_errors=True)
         code, code_result = None, {'state': 'fetch_failed'}
     docs_result = {'state': 'skipped'}
@@ -573,7 +573,7 @@ def learn(argv, stdin):
     if '--docs-repo' in args:
         docs, original, failed = prepare_docs(git, args)
         if failed:
-            print(f'hatchward-learn: cannot reach the docs vault ({failed["reason"]})', file=sys.stderr)
+            print(f'hatchward/learn: cannot reach the docs vault ({failed["reason"]})', file=sys.stderr)
             docs_result = failed
 
     agent_env = dict(env, HATCHWARD_LEARN_PR_BODY=str(WORK / 'pr-body.md'))
@@ -585,23 +585,23 @@ def learn(argv, stdin):
     where = WHERE_TO_WRITE.replace('{{stage}}', args['--stage'])
     text = prompt.decode('utf-8', errors='replace').rstrip('\n') + '\n\n' + where
     status = run_agent(text.encode(), agent_env, started + AGENT_SECONDS)
-    print(f'hatchward-learn: the agent exited with status {status}', file=sys.stderr)
+    print(f'hatchward/learn: the agent exited with status {status}', file=sys.stderr)
     git.configure()  # the agent could have rewritten the first configuration
 
     if code:
         try:
             code_result = finish_code(git, code, args)
         except (RuntimeError, OSError, ValueError) as error:
-            print(f'hatchward-learn: code: {error}', file=sys.stderr)
+            print(f'hatchward/learn: code: {error}', file=sys.stderr)
             code_result = {'state': 'push_failed'}
     if docs:
         try:
             docs_result = finish_docs(git, docs, original, args)
         except (RuntimeError, OSError, ValueError) as error:
-            print(f'hatchward-learn: lessons: {error}', file=sys.stderr)
+            print(f'hatchward/learn: lessons: {error}', file=sys.stderr)
             docs_result = {'state': 'push_failed', 'reason': 'rejected'}
     write_result({'code': code_result, 'docs': docs_result})
-    print(f'hatchward-learn: code {code_result["state"]}, lessons {docs_result["state"]}', file=sys.stderr)
+    print(f'hatchward/learn: code {code_result["state"]}, lessons {docs_result["state"]}', file=sys.stderr)
     return 0
 
 
@@ -611,7 +611,7 @@ def cli():
     except SystemExit:
         raise
     except BaseException as error:  # never a provider's text or a token in the log
-        print(f'hatchward-learn: failed ({type(error).__name__})', file=sys.stderr)
+        print(f'hatchward/learn: failed ({type(error).__name__})', file=sys.stderr)
         sys.exit(1)
 
 

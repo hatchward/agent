@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# hatchward-guardrail NAME — run one of riprap's guardrail hooks from the
+# hatchward/guardrail NAME — run one of riprap's guardrail hooks from the
 # image (core's workflow stages spec §6.2). Called by Claude Code from the
 # image's managed settings, /etc/claude-code/managed-settings.json, with the
 # hook payload on stdin.
@@ -29,7 +29,7 @@ name="${1:-}"
 case "$name" in
   block-destructive-outside-cwd | block-unreviewed-merge | lint-secrets) ;;
   *)
-    echo "hatchward-guardrail: unknown guardrail \"$name\"" >&2
+    echo "hatchward/guardrail: unknown guardrail \"$name\"" >&2
     exit 1
     ;;
 esac
