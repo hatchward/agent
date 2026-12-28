@@ -7,6 +7,20 @@ All notable changes to the agent images are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.11.0]
+
+### Changed
+- **Breaking:** every command is in `/usr/local/bin/agent/` or `/usr/local/bin/hatchward/`,
+  off `PATH`, with nothing left at the old names. The image contract is 4. These images
+  need a hatchward runner v0.20.0 or later, and that runner needs these images.
+- `## How to finish` is the last section of the prompt.
+- The agent runs in its own session, which `/usr/local/bin/hatchward/stop` ends.
+
+### Added
+- The learn step, `/usr/local/bin/hatchward/learn`, declared as `workflow-learn` on the
+  Claude image. hatchward v0.20.0 doesn't use it yet.
+- A stage's lessons file is quoted in the prompt as `## Lessons from earlier runs`.
+
 ## [0.10.0]
 
 ### Added
