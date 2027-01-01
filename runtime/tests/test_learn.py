@@ -767,15 +767,28 @@ printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"
                          ({'state': 'pushed'}, waiting + b'\n# From another run\n\n## N\nn\n## M\nm\n'))
 
     def test_a_change_that_waits_already_is_not_added_again_and_is_no_failure(self):
-        for waiting in (b'A\nW\n\n# From another run\n\nA\nNew.\n', b'A\nW\n\n# From another run\n\nA\nNew.\n\n# From another run\n\nX\n',
-                        b'A\nNew.\n'):
+        for waiting in (b'A\nW\n\n# From another run\n\nA\nNew.\n', b'A\r\nW\n\n# From another run\r\n\nA\nNew.', b'A\nNew.\n'):
             with self.subTest(waiting=waiting):
                 self.assertEqual(self.joined('A\n', waiting, 'A\nNew.\n'), ({'state': 'pushed'}, waiting))
-        # Only the whole block, from one line break to another, counts.
+        # Only the whole block, from a line break to the end, counts.
         block = b'# From another run\n\nA\nNew.\n'
         for waiting in (b'A\nW\nA\nNew.\n', b'A\nx' + block, b'A\n' + block[:-1] + b' x\n', b'A\n# From another run\n\nNew.\n'):
             with self.subTest(waiting=waiting):
                 self.assertEqual(self.joined('A\n', waiting, 'A\nNew.\n'), ({'state': 'pushed'}, waiting + b'\n' + block))
+
+    def test_a_change_is_not_taken_for_one_that_waits_when_its_block_is_only_found_somewhere(self):
+        block = '\n# From another run\n\n'
+        merged = f'## A\na\n{block}## A\na2\n'
+        cases = {  # approved, waiting, what the agent leaves
+            'an old block a person approved, which the agent tidies up': (merged, merged + '## W\nw\n', '## A\na2\n'),
+            'the same, and what waits is above it': (merged, '## W\nw\n' + merged, '## A\na2\n'),
+            'the start of a longer block': ('1\n2\n3\n4\n', f'1\n2\n3\n4\n{block}1\n2\n3\n', '1\n2\n'),
+            'a retry after another run added its block': ('A\n', f'A\nW\n{block}A\nNew.\n{block}X\n', 'A\nNew.\n'),
+        }
+        for name, (approved, waiting, left) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.joined(approved, waiting.encode(), left),
+                                 ({'state': 'pushed'}, f'{waiting}{block}{left}'.encode()))
 
     def test_the_limit_is_on_what_a_run_reads_of_the_file(self):
         most = module.workload.LESSONS_MAX_BYTES
@@ -1141,7 +1154,7 @@ class HelperTests(unittest.TestCase):
             for approved, changed in ((text, text[1:]), (text[:len(text) // 2], text), ('', text)):
                 block, _ = module.block_of(approved, changed)
                 self.assertFalse(module.same_lessons(approved, changed + 'n\n'))
-                module.has_block(text, block)
+                module.waits_already(text, approved, block)
         self.assertLess(time.process_time() - started, 10)
 
     def test_a_path_that_is_not_utf8_is_never_listed(self):

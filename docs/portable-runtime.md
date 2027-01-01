@@ -347,26 +347,28 @@ a learn step only to an image that declares the feature.
    ticket, run and run pull request links, then the agent's
    `$HATCHWARD_LEARN_PR_BODY` (at most 8 KiB).
 7. **The lessons.** One commit that holds only the lessons file, as a regular
-   file, on `hatchward/lessons` (or the docs branch, before that exists), pushed
-   without force for a person to merge. If that branch's file is still the
-   approved one, or isn't there, the file is the agent's, with `project` and `stage` rewritten;
-   front matter with anything else in it is kept as a person approved it. If
-   the two files differ in anything but a last newline, other changes wait:
-   the whole file stays byte for byte, and one block follows it under
-   `# From another run`. When the agent's lessons are the approved ones, word
-   for word, and then more under a `#` or `##` heading, the block is what it
-   added. In any other case it is all of the agent's lessons, so most of them
-   are there twice, and ones it reworded or took out stay above, until the
-   person who reviews the branch sorts that out; the log says so. The agent's
-   own front matter is left out, and a change to it is logged. A block that is
-   there already counts as `pushed`; an agent that left an empty file while
-   others wait is `push_failed`, `rejected`, and one that deleted it `unchanged`. A review branch that is behind the docs branch
-   stays behind: merge it with a merge commit. When the branch moves meanwhile,
-   all this is done again on the new tip, up to 3 times.
-   A file that would hold more than the 32 KiB a run reads is not pushed
-   (`push_failed`, `rejected`), unless the change makes it shorter: a full
-   review branch takes no more lessons for the stage until a person merges or
-   trims it.
+   file, on `hatchward/lessons` (or the docs branch, before that exists),
+   pushed without force for a person to merge. If that branch's file is still
+   the approved one, or isn't there, the file is the agent's, with `project`
+   and `stage` rewritten; front matter with anything else in it is kept as a
+   person approved it. If the two files differ in anything but a last newline,
+   other changes wait: the whole file stays byte for byte, and one block
+   follows it under `# From another run`. When the agent's lessons are the
+   approved ones, word for word, and then more under a `#` or `##` heading, the
+   block is what it added. In any other case it is all of the agent's lessons,
+   so most of them are there twice, and ones it reworded or took out stay
+   above, until the person who reviews the branch sorts that out; the log says
+   so. The agent's own front matter is left out, and a change to it is logged.
+   When what waits ends with that block already, and the approved lessons
+   don't, or is exactly the agent's lessons, nothing is added and it counts as
+   `pushed`; an agent that left an empty file while others wait is
+   `push_failed`, `rejected`, and one that deleted it `unchanged`. A review
+   branch that is behind the docs branch stays behind: merge it with a merge
+   commit. When the branch moves meanwhile, all this is done again on the new
+   tip, up to 3 times. A file that would hold more than the 32 KiB a run reads
+   is not pushed (`push_failed`, `rejected`), unless the change makes it
+   shorter: a full review branch takes no more lessons for the stage until a
+   person merges or trims it.
 8. **The result.** `result.json` (at most 4 KiB) holds `code.state`
    (`pr_opened`, `unchanged`, `fetch_failed`, `push_failed`, `pr_failed` or
    `skipped`, with `pullRequestUrl`, `branch` and `droppedPaths` where they

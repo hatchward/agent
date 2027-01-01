@@ -432,9 +432,12 @@ def block_of(approved, changed):
     return BLOCK_HEADING + ('\n' if text.startswith('\n') else '\n\n') + text, whole
 
 
-def has_block(body, block):
-    """Whether the whole block is in the text, from one line break to another."""
-    return f'\n{block}' in f'\n{body}'
+def waits_already(body, approved, block):
+    """Whether the block is the end of what waits, as after a retry, and not of what was approved.
+
+    Anywhere else it may be old approved text, or the start of a longer block that says something else.
+    """
+    return f'\n{body}'.endswith(f'\n{block}') and not f'\n{approved}'.endswith(f'\n{block}')
 
 
 def with_block(waiting, block):
@@ -612,7 +615,7 @@ def finish_docs(git, approved, args):
                 content = (head + changed).encode()
             elif not changed.strip() and body != changed:
                 raise Refused('the agent left no lessons, and nothing is taken out while other changes wait')
-            elif body == changed or has_block(body, block):
+            elif body == changed or waits_already(body, approved, block):
                 print('hatchward/learn: lessons: the same change waits for review already', file=sys.stderr)
                 return {'state': 'pushed'}
             else:
