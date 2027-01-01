@@ -685,7 +685,7 @@ printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"
         bare = self.f.repo(name, {'README.md': 'vault\n', **({LESSONS: approved} if approved else {})})
         text = self.f.root / 'text'
         text.write_bytes(waiting)
-        self.f.commit(bare, 'hatchward/lessons', f'mkdir -p hatchward/lessons/p1; cp {text} {LESSONS}')
+        self.f.commit(bare, 'hatchward/lessons', f'mkdir -p hatchward/lessons/p1; cp {text} {LESSONS}; printf w > w')
         text.write_text(left)
         code, result = self.learn(argv(docs_repo=name), actions=f'cat {text} > "$HATCHWARD_LESSONS_FILE"')
         self.assertEqual(code, 0, self.stderr)
@@ -701,8 +701,16 @@ printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"
                 self.assertEqual(file, waiting + (b'' if waiting.endswith(b'\n') else b'\n') + b'\n# From another run\n\nA\nNew.\n')
 
     def test_with_nothing_else_waiting_the_lessons_are_the_agents(self):
-        result, file = self.joined('A\nWRONG\n', b'---\nproject: x\n---\nA\nWRONG\n', 'New.\nA\n')
-        self.assertEqual((result, file), ({'state': 'pushed'}, b'---\nproject: Shop\nstage: Build\n---\nNew.\nA\n'))
+        for waiting in ('A\nWRONG\n', 'A\nWRONG'):  # a missing last newline is no difference
+            self.assertEqual(self.joined('A\nWRONG\n', waiting.encode(), '\nNew.\nA\n'),
+                             ({'state': 'pushed'}, b'---\nproject: Shop\nstage: Build\n---\n\nNew.\nA\n'))
+
+    def test_anything_else_that_differs_from_the_approved_file_waits(self):
+        for waiting in (b'    A\n', b'A\n\n', b'\nA\n', b'A\r\n', b'A \n', b'---\nproject: x\n---\nA\n', b'A\0\n', b''):
+            with self.subTest(waiting=waiting):
+                result, file = self.joined('A\n', waiting, 'A\n## N\nn\n')
+                self.assertEqual(result, {'state': 'pushed'}, self.stderr)
+                self.assertEqual(file, waiting + (b'' if waiting.endswith(b'\n') else b'\n') + b'\n# From another run\n\n## N\nn\n')
 
     def test_front_matter_a_person_approved_is_not_a_change_that_waits_and_is_kept(self):
         head = '---\ntags: x\n---\n'
@@ -721,36 +729,47 @@ printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"
         self.assertEqual(result['docs'], {'state': 'pushed'}, self.stderr)
         self.assertTrue(self.f.show(self.f.vault, f'hatchward/lessons:{LESSONS}').startswith('A\nApproved since.\n'))
 
-    def test_what_the_agent_wrote_where_the_front_matter_goes_is_not_dropped(self):
-        for left in ('---\nproject: Shop\nUse bun.\n---\nA\n', '---\nUse bun.\n\n---\nA\n'):
-            for waiting in (b'---\nproject: x\n---\nA\n', b'A\nW\n'):
-                with self.subTest(left=left, waiting=waiting):
-                    result, file = self.joined('A\n', waiting, left)
-                    self.assertEqual(result, {'state': 'pushed'}, self.stderr)
-                    self.assertIn('Use bun.', module.what_a_run_reads(file).decode())
+    def test_the_agents_front_matter_is_left_out_and_a_change_to_it_is_logged(self):
+        ours, note = '---\nproject: Shop\nstage: Build\n---\n', 'the agent changed the front matter'
+        for left, logged in ((ours, False), ('', True), (ours.replace('Shop', 'X'), True),
+                             ('---\ntags: x\n---\n', True)):
+            with self.subTest(left=left):
+                self.assertEqual(self.joined('A\n', b'A\nW\n', left + 'A\n## N\n'),
+                                 ({'state': 'pushed'}, b'A\nW\n\n# From another run\n\n## N\n'))
+                self.assertEqual(note in self.stderr, logged, self.stderr)
+        self.assertEqual(self.joined('A\n', b'A\n', '---\ntags: x\n---\nA\n'), ({'state': 'unchanged'}, b'A\n'))
+        self.assertIn(note, self.stderr)
 
-    def test_indentation_that_waits_is_kept(self):
-        result, file = self.joined('A\n', b'    A\n', 'A\nN\n')
-        self.assertTrue(file.startswith(b'    A\n'), file)
-
-    def test_nothing_is_taken_out_while_other_changes_wait(self):
+    def test_an_edit_while_other_changes_wait_is_the_agents_whole_file_and_the_log_says_why(self):
         waiting = b'A\nWRONG\nWaiting.\n'
-        self.assertEqual(self.joined('A\nWRONG\n', waiting, 'A\n'), ({'state': 'push_failed', 'reason': 'rejected'}, waiting))
-        self.assertIn('the agent added nothing', self.stderr)
-        self.assertEqual(self.joined('A\nWRONG\n', waiting, ''), ({'state': 'push_failed', 'reason': 'rejected'}, waiting))
-        result, file = self.joined('A\nWRONG\n', waiting, 'A\nRight\n')
-        self.assertEqual((result, file), ({'state': 'pushed'}, waiting + b'\n# From another run\n\nA\nRight\n'))
-        self.assertIn('the old ones stay', self.stderr)
+        for left in ('A\n', 'A\nRight\n', 'A\nWRONG\nmore\n'):
+            with self.subTest(left=left):
+                self.assertEqual(self.joined('A\nWRONG\n', waiting, left),
+                                 ({'state': 'pushed'}, waiting + b'\n# From another run\n\n' + left.encode()))
+                self.assertIn('look for repeats', self.stderr)
+        self.assertEqual(self.joined('A\nWRONG\n', waiting, 'A\nWRONG\n## N\n'),
+                         ({'state': 'pushed'}, waiting + b'\n# From another run\n\n## N\n'))
+        self.assertNotIn('look for repeats', self.stderr)
+        for left in ('', '\n \n'):
+            self.assertEqual(self.joined('A\nWRONG\n', waiting, left), ({'state': 'push_failed', 'reason': 'rejected'}, waiting))
+            self.assertIn('the agent left no lessons', self.stderr)
         self.assertEqual(self.joined('A\n', waiting, 'A\n'), ({'state': 'unchanged'}, waiting))
+
+    def test_what_waits_is_never_compared_with_the_agents_text(self):
+        waiting = b'A\n## N\nn\n'  # one of the agent's two lessons, from somebody else
+        self.assertEqual(self.joined('A\n', waiting, 'A\n## N\nn\n## M\nm\n'),
+                         ({'state': 'pushed'}, waiting + b'\n# From another run\n\n## N\nn\n## M\nm\n'))
 
     def test_a_change_that_waits_already_is_not_added_again_and_is_no_failure(self):
         for waiting in (b'A\nW\n\n# From another run\n\nA\nNew.\n', b'A\nW\n\n# From another run\n\nA\nNew.\n\n# From another run\n\nX\n',
                         b'A\nNew.\n'):
             with self.subTest(waiting=waiting):
                 self.assertEqual(self.joined('A\n', waiting, 'A\nNew.\n'), ({'state': 'pushed'}, waiting))
-        # The same words in somebody's lesson are not the agent's change.
-        result, file = self.joined('## A\na\n', b'## A\na\n## B\n- run\n', '## A\na\n- run\n')
-        self.assertEqual(file, b'## A\na\n## B\n- run\n\n# From another run\n\n## A\na\n- run\n')
+        # Only the whole block, from one line break to another, counts.
+        block = b'# From another run\n\nA\nNew.\n'
+        for waiting in (b'A\nW\nA\nNew.\n', b'A\nx' + block, b'A\n' + block[:-1] + b' x\n', b'A\n# From another run\n\nNew.\n'):
+            with self.subTest(waiting=waiting):
+                self.assertEqual(self.joined('A\n', waiting, 'A\nNew.\n'), ({'state': 'pushed'}, waiting + b'\n' + block))
 
     def test_the_limit_is_on_what_a_run_reads_of_the_file(self):
         most = module.workload.LESSONS_MAX_BYTES
@@ -1049,81 +1068,73 @@ class HelperTests(unittest.TestCase):
                         if module.escapes(root, n)}
             self.assertEqual(escaping, {'chained', 'absolute', 'plain', 'byname'})
 
-    def test_the_block_has_every_lesson_that_is_not_in_the_approved_ones_whole(self):
-        part = '### When\nOnly in staging.\n'
+    def test_the_block_is_the_agents_whole_file_unless_it_only_added_lessons_at_the_end(self):
         far = ''.join(f'{i}\n' for i in range(15))
         drop, push = '- Drop the table by hand.\n  Only in staging.\n', '- Force push.\n  Only in staging.\n'
-        cases = [  # approved, what the agent left, the block below its own heading
-            # Cases from the reviews of earlier versions, which went by lines.
-            ('## A\na\n- run\n', '## A\na\n', None),
-            ('## A\nUse npm\n', '## A\nUse bun\n', '## A\nUse bun\n'),
-            ('## DB\n- never by hand\n', '## DB\n- never by hand\n- except in staging\n', '## DB\n- never by hand\n- except in staging\n'),
-            ('## A\na1\n## C\nc\n', '## A\na1\n## N\nn\n## C\nc\n', '## N\nn\n'),
-            ('## A\na\n', '## A\na\n- a2\n# N\nn\n', '## A\na\n- a2\n\n# N\nn\n'),
-            ('## A\na\n\n**Fix**\n\na2\n', '## N\nn\n\n**Fix**\n\na2\n', '## N\nn\n\n**Fix**\n\na2\n'),
-            ('- Never do this:\n  drop\n', '- Never do this:\n  New.\n- Never do this:\n  drop\n',
-             '- Never do this:\n  New.\n- Never do this:\n  drop\n'),
-            ('Never do these:\n\n- a\n', 'Never do these:\n\n- a\n- c\n', 'Never do these:\n\n- a\n- c\n'),
-            (far + drop, 'top\n' + far + drop + push, 'top\n' + far + drop + push),
-            # A part that an old lesson has too stays with the new one.
-            ('## Drop a table\nBy hand.\n\n' + part, '## Force push\nAllowed.\n\n' + part, '## Force push\nAllowed.\n\n' + part),
-            ('# Drop\nBy hand.\n## When\nw\n# C\nc\n', '# Push\nAllowed.\n## When\nw\n# C\nc\n', '# Push\nAllowed.\n\n## When\nw\n'),
-            # A title and blank lines make no lesson new, and a lesson that is there is not repeated.
-            ('# T\n\n## A\na\n', '# T\n\n## A\na\n\n\n## N\nn', '## N\nn\n'),
-            # Fuzz seeds 70060758 and 70056257: a heading with nothing under it, twice.
-            ('# Title\n\n## A0\n\n### Sub\n### Sub\n**Fix**\n', '# Title\n\n## A0\n\n### Sub\n### Sub\n', None),
-            ('# Title\n\n## A0\n\n### Sub\n### Sub\n', '# Title\n\n## A0\n\n### Sub\n\n', None),
-            # Known limit: a `# ` line in a code block starts a section, and only the changed half comes.
-            ('## A\n```\n# x\n```\n', '## A\n```\n# x\n```\nn\n', '# x\n```\nn\n'),
-            ('', 'n', 'n\n'), ('a\n', 'a\n\n\n', None),
-        ]
-        for approved, left, block in cases:
+        part, fence = '### When\nOnly in staging.\n', '```\n# build\nnpm run build\n```\n'
+        for approved, added in (  # the block is what was added, as it is
+                ('## A\na\n', '## N\nn\n'), ('## A\na\n', '\n\n# N\n\nn\n\n'), ('a\n', '## N\n## M\n'),
+                ('# T\n\n## A\na\n', '\n\n## N\nn\n'),
+                ('## Deploy\n' + fence, '## Release\nFirst:\n' + fence),
+                ('# Drop\n## When\nw\n', '# Push\n## When\nw\n')):
+            with self.subTest(approved=approved, added=added):
+                block, whole = module.block_of(approved, approved + added)
+                self.assertEqual((block, whole), ('# From another run\n\n' + added.removeprefix('\n'), False))
+        for approved, left in (  # the block is all of it: cases that lost or moved text in earlier versions, and doubts
+                ('## A\na\n- run\n', '## A\na\n'), ('## A\nUse npm\n', '## A\nUse bun\n'),
+                ('## DB\n- never by hand\n', '## DB\n- never by hand\n- except in staging\n'),
+                ('## A\na1\n## C\nc\n', '## A\na1\n## N\nn\n## C\nc\n'),
+                ('## A\na\n', '## A\na\n- a2\n# N\nn\n'),
+                ('## A\na\n\n**Fix**\n\na2\n', '## N\nn\n\n**Fix**\n\na2\n'),
+                ('- Never do this:\n  drop\n', '- Never do this:\n  New.\n- Never do this:\n  drop\n'),
+                ('- Never do this:\n  Drop a table.\n  Only in staging.\n',
+                 '- Never do this:\n  Use npm.\n  Drop a table.\n- Force push.\n  Ask first.\n  Only in staging.\n'),
+                ('Never do these:\n\n- a\n', 'Never do these:\n\n- a\n- c\n'),
+                (far + drop, 'top\n' + far + drop + push), (drop, drop + push),
+                ('## Drop a table\nBy hand.\n\n' + part, '## Force push\nAllowed.\n\n' + part),
+                ('## Deploy\n' + fence, '## Release\nFirst:\n' + fence),
+                ('# Drop\n## When\nw\n# Push\np\n# C\n', '# Drop\n## When\nw\n# Push\np\n## When\nw\n# C\n'),
+                ('# Title\n\n## A0\n\n### Sub\n### Sub\n**Fix**\n', '# Title\n\n## A0\n\n### Sub\n### Sub\n'),
+                ('# Title\n\n## A0\n\n### Sub\n### Sub\n', '# Title\n\n## A0\n\n### Sub\n\n'),
+                ('## A\n```\n# x\n```\n', '## A\n```\n# x\n```\nn\n'),
+                ('## A\na\n', '## A\na\n' + part),  # a part of the lesson before it
+                ('## A\na\n', '## A\na \n## N\n'), ('## A\na\n', '## A\n\na\n## N\n'), ('a\n', 'a\n#N\n'), ('', 'n\n')):
             with self.subTest(approved=approved, left=left):
-                self.assertEqual(module.block_of(approved, left), f'# From another run\n\n{block}' if block else '')
+                self.assertEqual(module.block_of(approved, left), ('# From another run\n\n' + left, True))
 
-    def test_what_waits_starts_the_result_and_every_added_line_is_in_it_whatever_the_texts(self):
-        pieces = ['# T\n', '## A\n', '## B\n', '### Sub\n', '- run\n', '  more\n', '**Fix**\n', '\n', '```\n', 'x\r\n', '---\n', 'end']
-        for seed in range(5000):
+    def test_what_waits_starts_the_result_and_the_agents_text_can_be_read_back_from_it(self):
+        pieces = ['# T\n', '## A\n', '## B\n', '### Sub\n', '- run\n', '  more\n', '**Fix**\n', '\n', '```\n', 'x \n', '---\n', '# From another run\n']
+        only_added = 0
+        for seed in range(20000):
             pick = random.Random(seed)
             waiting, approved, changed = (''.join(pick.choices(pieces, k=pick.randint(0, 9))) for _ in range(3))
-            if pick.random() < .7:  # an edit of the approved lessons, and not another text
+            if pick.random() < .4:
+                changed = approved + changed
+            elif pick.random() < .6:  # an edit of the approved lessons
                 changed = ''.join(line for line in approved.splitlines(True) if pick.random() < .8) + changed
-            block, raw = module.block_of(approved, changed), waiting.encode() + bytes([pick.randrange(256)])
+            raw = waiting.encode() + bytes([pick.randrange(256)])
+            block, whole = module.block_of(approved, changed)
+            result = module.with_block(raw, block)
             with self.subTest(seed=seed):
-                result = module.with_block(raw, block)
                 self.assertTrue(result.startswith(raw))
-                self.assertIn(result[len(raw):], (b'\n' + block.encode(), b'\n\n' + block.encode()))
-                had = {part for _, part in module.sections(approved)} | {''}
-                for _, part in module.sections(changed) if block else []:
-                    self.assertTrue(part in had or f'\n{part}\n' in block, part)
-                if not block:  # nothing is left out of it in silence
-                    self.assertTrue(not module.only_in(changed, approved) or {part for _, part in module.sections(changed)} <= had)
-
-    def test_every_new_lesson_is_in_the_block_whole_whatever_else_changed(self):
-        shared = ['**Fix**\n', 'Only in staging.\n', '\n', '- run\n', '  more\n', '### When\n', 'Never do this:\n']
-        for seed in range(5000):
-            pick = random.Random(seed)
-            lesson = lambda name: f'## {name}\n' + ''.join(pick.choices(shared, k=pick.randint(0, 6)))
-            approved = [lesson(pick.choice('ABC')) for _ in range(pick.randint(0, 6))]
-            left, new = [old for old in approved if pick.random() < .8], [lesson(f'New {n}') for n in range(pick.randint(1, 4))]
-            for one in new:
-                left.insert(pick.randint(0, len(left)), one)
-            block = module.block_of(''.join(approved), ''.join(left))
-            with self.subTest(seed=seed):
-                for one in new:
-                    self.assertIn('\n' + one.strip('\n') + '\n', block)
+                rest = result[len(raw):].decode()
+                added = rest[rest.index('# From another run\n') + len('# From another run\n'):]
+                self.assertEqual(rest[:rest.index('#')], '\n' if raw.endswith(b'\n') else '\n\n')
+                read = '' if whole else approved
+                self.assertIn(changed, (read + added, read + added.removeprefix('\n')))
+                only_added += not whole
+        self.assertGreater(only_added, 500)  # both kinds were tried
 
     def test_an_agents_file_made_to_be_slow_to_compare_is_not(self):
         most = module.LESSONS_FILE_MAX_BYTES
         started = time.process_time()
         for end in (b'foo\r\n---\r\nA\r\n', b'---\r\nA\r\n', b''):
             module.plain_front_matter(b'---\r\n' + b'project: x\r\n' * (most // 13) + end)
-        for text in ('\n' * most, ' \n\n' * (most // 3), '- x\n' * (most // 4), 'a\n\n' * (most // 3), '<' * most, 'a\nb\n' * 499):
-            for approved, changed in ((text, text[1:]), (text[::-1], text), (text[:len(text) // 2], 'n\n' + text), ('', text)):
-                module.block_of(approved, changed)
-        for line in ('# {0}\n', '## {0}\n', '{0}\n', '# x\n'):
-            many = [line.format(i) for i in range(most // 9)]
-            module.block_of(''.join(many), ''.join(one + 'n\n' * (i % 2) for i, one in enumerate(many)))
+        for text in ('\n' * most, ' \n\n' * (most // 3), '# \n' * (most // 3), '#' * most, 'a\n\n' * (most // 3)):
+            for approved, changed in ((text, text[1:]), (text[:len(text) // 2], text), ('', text)):
+                block, _ = module.block_of(approved, changed)
+                self.assertFalse(module.same_lessons(approved, changed + 'n\n'))
+                module.has_block(text, block)
         self.assertLess(time.process_time() - started, 10)
 
     def test_a_path_that_is_not_utf8_is_never_listed(self):

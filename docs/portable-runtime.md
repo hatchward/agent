@@ -347,19 +347,20 @@ a learn step only to an image that declares the feature.
 7. **The lessons.** One commit that holds only the lessons file, as a regular
    file, on `hatchward/lessons` (or the docs branch, before that exists), pushed
    without force for a person to merge. If that branch's file is still the
-   approved one, or differs only in the `project` and `stage` of its front matter,
-   the file is the agent's. Those names are rewritten, and front matter with
-   anything else in it is kept as a person approved it. If anything else waits there, the
-   whole file stays byte for byte, and one block follows it under
-   `# From another run`: every section of the agent's file that isn't word for
-   word in the approved one, whole. A section starts at a `#` or `##` heading,
-   and a `#` section brings the `##` ones under it; what is before the first
-   heading is one section. So a lesson the agent reworded is there twice, and one
-   it took out stays, until the person who reviews the branch takes the old one
-   out; the log says so. With nothing added it is `push_failed`, `rejected`. A
-   block that is there already counts as `pushed`. A review branch that is behind
-   the docs branch stays behind: merge it with a merge commit. When the branch
-   moves meanwhile, all this is done again on the new tip, up to 3 times.
+   approved one, the file is the agent's, with `project` and `stage` rewritten;
+   front matter with anything else in it is kept as a person approved it. If
+   the two files differ in anything but a last newline, other changes wait:
+   the whole file stays byte for byte, and one block follows it under
+   `# From another run`. When the agent's lessons are the approved ones, word
+   for word, and then more under a `#` or `##` heading, the block is what it
+   added. In any other case it is all of the agent's lessons, so most of them
+   are there twice, and ones it reworded or took out stay above, until the
+   person who reviews the branch sorts that out; the log says so. The agent's
+   own front matter is left out, and a change to it is logged. A block that is
+   there already counts as `pushed`; an agent that left no lessons at all is
+   `push_failed`, `rejected`. A review branch that is behind the docs branch
+   stays behind: merge it with a merge commit. When the branch moves meanwhile,
+   all this is done again on the new tip, up to 3 times.
    A file that would hold more than the 32 KiB a run reads is not pushed
    (`push_failed`, `rejected`), unless the change makes it shorter: a full
    review branch takes no more lessons for the stage until a person merges or

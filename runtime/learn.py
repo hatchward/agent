@@ -413,45 +413,28 @@ def normal(data):
     return text if not text or text.endswith('\n') else text + '\n'
 
 
-def lines(text):
-    """Split at newlines alone, one after each line: str.splitlines() also splits at a form feed and others."""
-    return [line + '\n' for line in text.removesuffix('\n').split('\n')] if text else []
-
-
-def only_in(text, other):
-    """Whether `text` has a line that `other` doesn't have in that order; blank lines don't count."""
-    rest = (line for line in lines(other) if line.strip())
-    return not all(line in rest for line in lines(text) if line.strip())
-
-
-def sections(text):
-    """The text cut at its `#` and `##` headings: (1 or 2, or 0 before the first, the section)."""
-    found = [(0, [])]
-    for line in lines(text):
-        heading = re.match(r'(##?)\s', line)
-        if heading:
-            found.append((len(heading[1]), []))
-        found[-1][1].append(line)
-    return [(level, ''.join(part).strip('\n')) for level, part in found]
+def same_lessons(text, other):
+    """Whether two texts have the same lines, blank ones aside."""
+    def said(lessons):
+        return [line for line in lessons.split('\n') if line.strip()]
+    return said(text) == said(other)
 
 
 def block_of(approved, changed):
-    """What the agent added to the approved lessons, as one block under a heading of its own, or ''.
+    """The agent's lessons for a file where others wait: (the block, whether it is all of them).
 
-    Every section of the agent's text that isn't word for word in the approved one, whole: a diff
-    by lines takes lines of a new lesson for the same lines of an old one, and leaves them out.
-    Deeper headings are part of their section, and a `#` section brings the `##` ones under it.
+    What it added, when its text is the approved one, word for word, and then lessons under a
+    heading. In any other case all of its text. Every finer choice left some of it out.
     """
-    if not only_in(changed, approved):
-        return ''
-    had, block, under = {part for _, part in sections(approved)} | {''}, [BLOCK_HEADING], False
-    for level, part in sections(changed):
-        new = part not in had
-        if level == 1:
-            under = new
-        if new or under and level == 2:
-            block.append(part)
-    return '\n\n'.join(block) + '\n' if len(block) > 1 else ''
+    added = changed[len(approved):] if changed.startswith(approved) else ''
+    whole = not re.match(r'\n*##?[ \t]', added)
+    text = changed if whole else added
+    return BLOCK_HEADING + ('\n' if text.startswith('\n') else '\n\n') + text, whole
+
+
+def has_block(body, block):
+    """Whether the whole block is in the text, from one line break to another."""
+    return f'\n{block}' in f'\n{body}'
 
 
 def with_block(waiting, block):
@@ -591,25 +574,27 @@ def read_lessons(args):
         data = file.read(most + 1)
     if len(data) > most:
         raise Refused(f'the lessons file is over {most} bytes')
-    # Anything but the names in the front matter is the agent's text, in the wrong place.
-    return lessons_body(data if plain_front_matter(data) else b'---\n---\n' + data)
+    body = lessons_body(data)
+    if normal(data).removesuffix(body) != front_matter(args):
+        print('hatchward/learn: lessons: the agent changed the front matter, and its own is never used', file=sys.stderr)
+    return body
 
 
 def finish_docs(git, approved, args):
     """Push what the agent changed for a person to review.
 
     With nothing else waiting for review, the lessons file is the agent's. Otherwise all that waits
-    stays as it is, and what the agent added follows it: the agent never saw that text, and no rule
-    for finding its place in there, or what to take out of it, was safe.
+    stays as it is, and the agent's lessons follow it: the agent never saw that text, and no rule
+    for finding their place in there, or what to take out of it, was safe.
     """
     changed, file = read_lessons(args), approved
     approved = lessons_body(file)
     if changed is None:
         print('hatchward/learn: lessons: the agent deleted the lessons file, which changes nothing', file=sys.stderr)
         return {'state': 'unchanged'}
-    if not only_in(changed, approved) and not only_in(approved, changed):
+    if same_lessons(changed, approved):
         return {'state': 'unchanged'}
-    block = block_of(approved, changed)
+    block, whole = block_of(approved, changed)
     message = f'Lessons from {args["--stage"]} (Hatchward)\n\nHatchward-Learn: {assignment_id()}\n'
     with Vault(git, args) as vault:
         for _ in range(LESSONS_PUSH_TRIES):
@@ -620,20 +605,20 @@ def finish_docs(git, approved, args):
                 break
             waiting = vault.lessons()
             body = lessons_body(waiting or b'')
-            if waiting is None or waiting == file or body.strip('\n') == approved.strip('\n') and plain_front_matter(waiting):
+            if waiting is None or waiting.removesuffix(b'\n') == file.removesuffix(b'\n'):
                 head = front_matter(args)
                 if waiting and not plain_front_matter(waiting):  # a person approved more than the names
                     head = normal(waiting).removesuffix(body)
-                content = (head + changed.lstrip('\n')).encode()
-            elif body.strip() == changed.strip() or block and f'\n{block}' in f'\n{body}':
+                content = (head + changed).encode()
+            elif body == changed or has_block(body, block):
                 print('hatchward/learn: lessons: the same change waits for review already', file=sys.stderr)
                 return {'state': 'pushed'}
             else:
-                if only_in(approved, changed):
-                    print('hatchward/learn: lessons: the agent took out or reworded lessons; while other changes wait '
-                          'for review, the old ones stay', file=sys.stderr)
-                if not block:
-                    raise Refused('the agent added nothing, and nothing is taken out while other changes wait')
+                if not changed.strip():
+                    raise Refused('the agent left no lessons, and nothing is taken out while other changes wait')
+                if whole and approved:
+                    print('hatchward/learn: lessons: other changes wait for review, and the agent did more than add '
+                          'lessons under a heading at the end, so its whole file is added: look for repeats', file=sys.stderr)
                 content = with_block(waiting, block)
                 if not what_a_run_reads(content).startswith(what_a_run_reads(waiting)):
                     raise Refused(f'the front matter of {args["--docs-file"]} on {LESSONS_BRANCH} has no end')
