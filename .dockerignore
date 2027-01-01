@@ -12,3 +12,6 @@
 !allow-ranges.d/
 !claude/
 !runtime/
+!opencode/
+!goose/
+!roles/

@@ -9,7 +9,7 @@
 # firewall, so the agent never gets it. System packages the agent would want at
 # runtime are an image-rebuild request, not a runtime privilege.
 #
-# CLI layers extend this image (claude/, later codex/): each adds
+# CLI layers extend this image (claude/, opencode/, goose/): each adds
 # its CLI, an allow-domains.d file, and a CMD script built on lib/prompt.sh.
 #
 # Contract, launch flags and the threat model: README.md and docs/design.md.

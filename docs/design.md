@@ -72,6 +72,7 @@ allow-domains.d/base         hosts every layer needs
 allow-ranges.d/github        GitHub's published CIDRs, snapshot
 smoke.sh                     real-container checks (CI and local)
 README.md                    operator contract
+opencode/, goose/            → :opencode, :goose (Dockerfile, CMD, allowlist)
 claude/
   Dockerfile                 → ghcr.io/hatchward/agent:claude
   agent/claude.sh            default CMD (/usr/local/bin/agent/claude)

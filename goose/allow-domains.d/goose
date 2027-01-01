@@ -1,0 +1,6 @@
+# Egress the Goose layer needs on top of allow-domains.d/base: the three
+# providers whose keys the image stages. Add others with AGENT_ALLOW_DOMAINS.
+api.anthropic.com
+api.openai.com
+openrouter.ai
+models.dev          # model catalog, fetched at every start (no switch to turn it off)

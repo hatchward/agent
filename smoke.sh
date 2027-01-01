@@ -2,7 +2,7 @@
 # Smoke test for the agent images: runs the built containers the way the docs
 # and the runner launch them and checks the contract from the outside.
 #
-#   ./smoke.sh <base image> <claude image>
+#   ./smoke.sh <base image> <claude image> <opencode image> <goose image>
 #
 # Needs a Docker daemon with bridge networking and NET_ADMIN available (any
 # Linux host, GitHub's ubuntu runners, Docker Desktop), python3 on the host
@@ -16,6 +16,8 @@ set -euo pipefail
 
 base="${1:?base image}"
 claude="${2:?claude image}"
+opencode="${3:?opencode image}"
+goose="${4:?goose image}"
 
 # Every container run sends its stderr to $last_stderr; a failing check, or a
 # command that exits non-zero under set -e, prints it so CI shows the cause.
@@ -70,7 +72,7 @@ cleanup() {
     docker run --rm --entrypoint chmod -v "$ws":/ws "$base" -R a+rwX /ws >/dev/null 2>&1 || true
   done
   rm -rf "$tmp"
-  docker rm -f smoke-runner-shape smoke-refresh >/dev/null 2>&1 || true
+  docker rm -f smoke-runner-shape smoke-refresh smoke-stage >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -1048,5 +1050,38 @@ contains "$out" "docs-files=hatchward/lessons/p1/build.md " "only the lessons fi
 contains "$out" "pr-requests=1" "one pull request opened"
 contains "$out" "no-agent-exit=2" "an image without agent/learn exits 2"
 pass "learn step: hatchward/stop, hatchward/learn with agent/learn, result.json, exit 2 without a learn agent"
+
+# The OpenCode and Goose layers: the CLI runs, the CMD refuses to start without
+# a key, and with a bad key it gets as far as the provider and fails there.
+for layer in "opencode:$opencode" "goose:$goose"; do
+  cli="${layer%%:*}" image="${layer#*:}"
+  out="$(docker run --rm "${CAPS[@]}" "$image" "$cli" --version 2>"$last_stderr")"
+  [ -n "$out" ] || fail "$cli --version printed nothing"
+  code=0
+  # A model is given so that goose gets past its provider check to this one.
+  docker run --rm "${CAPS[@]}" -e AGENT_REPO=octocat/Hello-World -e AGENT_PROMPT=hello \
+    -e AGENT_MODEL=anthropic/claude-haiku-4-5 "$image" \
+    >"$tmp/out-$cli" 2>"$last_stderr" || code=$?
+  [ "$code" -eq 2 ] || fail "$cli: expected exit 2 without a credential, got $code"
+  contains "$(cat "$last_stderr")" "agent/$cli: no model credential" "$cli credential guard"
+  code=0
+  docker run --rm "${CAPS[@]}" -e AGENT_REPO=octocat/Hello-World -e AGENT_PROMPT=hello \
+    -e AGENT_MODEL=anthropic/claude-haiku-4-5 -e ANTHROPIC_API_KEY=sk-ant-smoke-invalid "$image" \
+    >"$tmp/out-$cli" 2>"$last_stderr" || code=$?
+  case "$code" in
+    0|2) fail "$cli: expected the provider to reject the key, got exit $code" ;;
+  esac
+  ! grep -qF "FATAL" "$last_stderr" || fail "$cli: the run failed before the CLI started"
+  labels="$(docker image inspect "$image" --format '{{index .Config.Labels "org.hatchward.agent.features"}}')"
+  case ",$labels," in *,workflow-outcome,*) ;; *) fail "$cli lacks workflow-outcome: $labels";; esac
+  # shellcheck disable=SC2016 # expanded inside the container
+  docker create -i --name smoke-stage "${CAPS[@]}" --network none "$image" \
+    sh -c '. /usr/local/lib/hatchward/prompt.sh && agent_resolve_prompt' >/dev/null
+  out_stage="$(docker start -a -i smoke-stage < "$tmp/workflow.json" 2>"$last_stderr")"
+  docker rm -f smoke-stage >/dev/null
+  contains "$out_stage" "You are this task's developer, working unattended" "$cli developer role text"
+  contains "$out_stage" "## How to finish" "$cli how to finish"
+  pass "$cli layer: CLI present, credential guard, workflow stage prompt, headless run reaches its failure ($out)"
+done
 
 echo "smoke: all checks passed"

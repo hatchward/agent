@@ -65,3 +65,38 @@ test("the release role stops before riprap's human-only acts", async () => {
   const t = await text("release");
   expect(t).toContain("Stop before those, and do none of them yourself.");
 });
+
+// The role texts for the layers without riprap (OpenCode, Goose).
+const shared = join(import.meta.dir, "../roles");
+const sharedText = (role: string) =>
+  Bun.file(join(shared, `${role}.md`)).text();
+
+test("the shared roles cover the same roles and name no riprap skill", async () => {
+  expect((await readdir(shared)).sort()).toEqual((await readdir(dir)).sort());
+  for (const role of ["architect", "developer", "reviewer", "release"]) {
+    const t = await sharedText(role);
+    expect(t).not.toContain("/riprap:");
+    expect(t).toContain("unattended");
+    expect(t).toContain("Don't edit `CLAUDE.md` or `AGENTS.md`");
+  }
+});
+
+test("the shared roles keep each stage's limits", async () => {
+  expect(await sharedText("architect")).toContain(
+    "Write no code and open no pull request.",
+  );
+  expect(await sharedText("architect")).toContain(
+    "--details-file /tmp/plan.md",
+  );
+  expect(await sharedText("developer")).toContain(
+    "gh pr list --head <branch> --state open",
+  );
+  expect(await sharedText("developer")).toContain(
+    "Never merge the pull request",
+  );
+  expect(await sharedText("reviewer")).toContain(
+    "comment-type review (`event: COMMENT`)",
+  );
+  expect(await sharedText("reviewer")).toContain("never merge");
+  expect(await sharedText("release")).toContain("do none of them yourself");
+});

@@ -304,3 +304,20 @@ agent_require_proxy_or_secret() {
   fi
   printf '%s\n' "$value"
 }
+
+# agent_export_provider_keys — for a CLI that talks to more than one model
+# provider: export every provider key that is configured, for the exec'd CLI
+# only. Returns 1 when there is none, 2 when a proxy sentinel is refused.
+agent_export_provider_keys() {
+  local name value status found=1
+  for name in ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY; do
+    status=0
+    value="$(agent_require_proxy_or_secret "$name")" || status=$?
+    case "$status" in
+      0) export "$name=$value"; found=0 ;;
+      1) ;;
+      *) return "$status" ;;
+    esac
+  done
+  return "$found"
+}
