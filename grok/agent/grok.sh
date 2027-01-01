@@ -50,5 +50,4 @@ printf '%s\n' "$prompt" > "$prompt_file"
 args=(--prompt-file "$prompt_file" --yolo --no-auto-update --output-format "$format"
   --max-turns "${AGENT_MAX_TURNS:-200}")
 [ -z "$model" ] || args+=(--model "$model")
-cd "$AGENT_WORKSPACE"
 exec grok "${args[@]}" < /dev/null

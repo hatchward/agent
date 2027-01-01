@@ -49,5 +49,4 @@ agent_export_provider_keys OPENAI_API_KEY || status=$?
 
 # `codex exec` reads its key from CODEX_API_KEY.
 export CODEX_API_KEY="$OPENAI_API_KEY"
-cd "$AGENT_WORKSPACE"
 exec codex "${args[@]}" - < <(printf '%s\n' "$prompt")

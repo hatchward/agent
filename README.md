@@ -208,7 +208,9 @@ commands of its own, so:
   it commits the changes, pushes, opens the pull request and reports the outcome
   Aider wrote to `.hatchward-outcome`. A run without a listed outcome fails.
 - It cannot run tests, read a pull request with `gh` or use anything else from a
-  shell. It suits stages that write code more than review or release.
+  shell, so its CMD refuses `architect`, `reviewer` and `release` stages: give
+  those to another harness.
+- Outside a workflow stage it only commits in the container; nothing is pushed.
 
 All four declare `workflow-outcome`, have none of the Claude layer's guardrail
 hooks, and don't declare `stream-output`, `questions` or `workflow-learn`.

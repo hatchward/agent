@@ -270,11 +270,12 @@ describe("agent/aider", () => {
     },
   };
 
-  async function stage(aiderScript: string) {
+  async function stage(aiderScript: string, role = "developer") {
     const fake = await makeFakeBin(["aider", "git", "gh", "outcome"], {
       aider: aiderScript,
       git: `case "$1 $2" in
   "rev-parse --git-path") echo "$AGENT_RUN_DIR/exclude" ;;
+  "rev-list --count") echo 1 ;;
   "rev-parse --verify") if [ -e "$FAKE_LOG/committed" ]; then echo two; else echo one; fi ;;
   "diff --cached") exit 1 ;;
   "commit --quiet") : > "$FAKE_LOG/committed" ;;
@@ -289,7 +290,10 @@ esac`,
     cleanups.push(() => rm(work, { force: true, recursive: true }));
     const workspace = join(work, "workspace");
     await mkdir(join(workspace, ".git"), { recursive: true });
-    await Bun.write(join(work, "run/manifest.json"), JSON.stringify(workflow));
+    await Bun.write(
+      join(work, "run/manifest.json"),
+      JSON.stringify({ workflow: { ...workflow.workflow, role } }),
+    );
     const r = await runScript(
       join(import.meta.dir, "../aider/agent/aider.sh"),
       fake,
@@ -299,6 +303,7 @@ esac`,
         AGENT_RUN_DIR: join(work, "run"),
         AGENT_PROMPT: "Do the thing",
         OPENAI_API_KEY: "a",
+        AGENT_BASE_BRANCH: "develop",
         AGENT_OUTCOME_BIN: join(fake.dir, "outcome"),
       },
     );
@@ -314,6 +319,8 @@ esac`,
     expect(git).toContain(
       "push --quiet origin HEAD:refs/heads/hatchward/task-1",
     );
+    const pr = (await calls(fake, "gh")).find((c) => c.argv[1] === "create");
+    expect(pr?.argv.join(" ")).toContain("--base develop");
     const [report] = await calls(fake, "outcome");
     expect(report?.argv).toEqual([
       "done",
@@ -324,11 +331,17 @@ esac`,
     ]);
   });
 
-  test("fails without an outcome, with one the stage lacks, or on a provider error", async () => {
+  test("refuses a stage it cannot do", async () => {
+    const { r, fake } = await stage("true", "reviewer");
+    expect(r.code).toBe(2);
+    expect(await calls(fake, "aider")).toHaveLength(0);
+  });
+
+  test("fails without an outcome, with one the stage lacks, or after a provider error", async () => {
     for (const script of [
       "true",
       "printf 'shipped\\n' > .hatchward-outcome",
-      "echo 'litellm.AuthenticationError: bad key'; printf 'done\\n' > .hatchward-outcome",
+      "echo 'litellm.AuthenticationError: bad key'",
     ]) {
       const { r, fake } = await stage(script);
       expect(r.code).toBe(1);

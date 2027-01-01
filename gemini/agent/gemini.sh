@@ -49,5 +49,4 @@ agent_export_provider_keys GEMINI_API_KEY || status=$?
 export GEMINI_CLI_TRUST_WORKSPACE=true
 args=(--approval-mode=yolo --output-format "$format")
 [ -z "$model" ] || args+=(--model "$model")
-cd "$AGENT_WORKSPACE"
 exec gemini "${args[@]}" < <(printf '%s\n' "$prompt")

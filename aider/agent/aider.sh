@@ -37,6 +37,16 @@ if [ -s "$manifest" ] && jq -e '.workflow | objects' "$manifest" >/dev/null 2>&1
   workflow=1
 fi
 
+# Aider cannot read a pull request, run what it reviews or hand a plan on, so an
+# outcome from it on those stages would be a guess.
+if [ "$workflow" = 1 ]; then
+  role="$(jq -r '.workflow.role // "custom"' "$manifest")"
+  case "$role" in
+    developer | custom) ;;
+    *) fatal "Aider works developer and custom stages, not $role" ;;
+  esac
+fi
+
 outcome_name=.hatchward-outcome
 [ "$workflow" = 0 ] || export AGENT_FINISH_FILE="$outcome_name"
 prompt="$(agent_resolve_prompt)" || exit $?
@@ -47,7 +57,11 @@ agent_export_provider_keys || status=$?
   fatal "no model credential — set ANTHROPIC_API_KEY, OPENAI_API_KEY or OPENROUTER_API_KEY (or their _FILE forms)"
 [ "$status" = 0 ] || exit "$status"
 
-cd "$AGENT_WORKSPACE"
+# The entrypoint starts in AGENT_WORKDIR's subproject; stay there.
+case "$PWD/" in
+  "$AGENT_WORKSPACE"/*) ;;
+  *) cd "$AGENT_WORKSPACE" ;;
+esac
 tmp="$(mktemp -d)"
 printf '%s\n' "$prompt" > "$tmp/prompt"
 
@@ -62,15 +76,27 @@ if [ "$workflow" = 1 ]; then
   else
     git checkout --quiet -B "$branch"
   fi
-  rm -f "$outcome_name"
 fi
-start="$(git rev-parse --verify --quiet HEAD || true)"
 
 exclude="$(git rev-parse --git-path info/exclude 2>/dev/null || true)"
 if [ -n "$exclude" ]; then
   mkdir -p "$(dirname "$exclude")"
-  printf '.aider*\n' >> "$exclude"
+  printf '\n.aider*\n/tmp/\n' >> "$exclude"
 fi
+
+# What was untracked before Aider ran (a provided workspace's .env, setup
+# output) is not this run's work and is never committed.
+root="$AGENT_WORKSPACE"
+keep=()
+if [ "$workflow" = 1 ]; then
+  root="$(git rev-parse --show-toplevel)"
+  [ -n "$root" ] || root="$AGENT_WORKSPACE"
+  rm -f "$root/$outcome_name"
+  while IFS= read -r -d '' path; do
+    keep+=(":(top,exclude,literal)$path")
+  done < <(git ls-files --others --exclude-standard --full-name -z -- :/)
+fi
+start="$(git rev-parse --verify --quiet HEAD || true)"
 
 args=(--message-file "$tmp/prompt" --yes-always --no-check-update --no-show-release-notes
   --analytics-disable --no-show-model-warnings --no-gitignore --no-suggest-shell-commands
@@ -81,39 +107,54 @@ args=(--message-file "$tmp/prompt" --yes-always --no-check-update --no-show-rele
 
 status=0
 aider "${args[@]}" < /dev/null 2>&1 | tee "$tmp/log" || status=$?
-# Aider exits 0 when the provider refuses the call.
-if [ "$status" = 0 ] && grep -qE '^litellm\.[A-Za-z]+Error' "$tmp/log"; then
+# Aider exits 0 when the provider refuses the call. A workflow run is judged by
+# its outcome file below, so an error Aider retried past discards no work.
+if [ "$status" = 0 ] && [ "$workflow" = 0 ] && grep -qE '^litellm\.[A-Za-z]+Error' "$tmp/log" &&
+  [ "$(git rev-parse --verify --quiet HEAD || true)" = "$start" ]; then
   echo "agent/aider: the model provider returned an error" >&2
   status=1
 fi
 [ "$status" = 0 ] || exit "$status"
 [ "$workflow" = 1 ] || exit 0
 
-[ -f "$outcome_name" ] && [ ! -L "$outcome_name" ] || failed "Aider wrote no outcome to $outcome_name"
+file="$root/$outcome_name"
+[ -f "$file" ] && [ ! -L "$file" ] || failed "Aider wrote no outcome to $outcome_name"
 # shellcheck disable=SC2016 # the backquote is a literal character to delete
-outcome="$(head -n 1 "$outcome_name" | tr -d '[:space:]`')"
-summary="$(tail -n +2 "$outcome_name" | head -c 4000)"
-rm -f "$outcome_name"
+outcome="$(head -n 1 "$file" | tr -d '[:space:]`')"
+summary="$(tail -n +2 "$file" | head -c 4000)"
+rm -f "$file"
 jq -e --arg name "$outcome" 'any(.workflow.outcomes[]; .name == $name)' "$manifest" >/dev/null 2>&1 ||
   failed "'$outcome' is not an outcome of this stage"
 [ -n "${summary//[[:space:]]/}" ] || summary="Aider reported $outcome."
 
-git add --all
+git add --all -- :/ ${keep[@]+"${keep[@]}"}
 if ! git diff --cached --quiet; then
   stage="$(jq -r '.workflow.stageName | gsub("[\\r\\n\\t]+"; " ")' "$manifest")"
   git commit --quiet -m "$stage: changes by Aider"
 fi
 
-open_pr() { gh pr list --head "$branch" --state open --json url --jq '.[0].url // empty'; }
+# The base the task branch is for; unset means the repository's default.
+base="${AGENT_BASE_BRANCH:-}"
+[ -n "$base" ] || base="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD | sed 's|^origin/||')" || base=""
 
-url=""
-if [ "$(git rev-parse --verify --quiet HEAD || true)" != "$start" ]; then
+url="$(gh pr list --head "$branch" --state open --json url --jq '.[0].url // empty')" ||
+  failed "could not list pull requests"
+moved=0
+[ "$(git rev-parse --verify --quiet HEAD || true)" = "$start" ] || moved=1
+# Commits beyond the base need a pull request, whether this run made them or an
+# earlier one whose pull request never opened.
+ahead="$moved"
+if [ -z "$url" ] && [ -n "$base" ] && git fetch --quiet origin "$base"; then
+  ahead=0
+  [ "$(git rev-list --count FETCH_HEAD..HEAD)" = 0 ] || ahead=1
+fi
+
+if [ "$moved" = 1 ] || { [ -z "$url" ] && [ "$ahead" = 1 ]; }; then
   git push --quiet origin "HEAD:refs/heads/$branch" || failed "could not push $branch"
-  url="$(open_pr)" || failed "could not list pull requests"
-  [ -n "$url" ] || url="$(gh pr create --head "$branch" --title "$(git log -1 --format=%s)" --body "$summary")" ||
+fi
+if [ -z "$url" ] && [ "$ahead" = 1 ]; then
+  url="$(gh pr create --head "$branch" ${base:+--base "$base"} --title "$(git log -1 --format=%s)" --body "$summary")" ||
     failed "could not open a pull request"
-else
-  url="$(open_pr 2>/dev/null || true)"
 fi
 
 report=("$outcome" --summary "$summary")
