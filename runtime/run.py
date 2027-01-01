@@ -98,7 +98,8 @@ def valid_relative_file(path):
 def failure_class(stderr):
     """A class for a failed git or GitHub call, never the provider's own text."""
     text = stderr.decode(errors='replace') if isinstance(stderr, bytes) else stderr
-    lowered = text.lower()
+    # git names the repository's URL, and the repository may be called proxy-docs or permissions.
+    lowered = re.sub(r'[a-z][a-z0-9+.-]*://[^\s\'"]*', '', text.lower())
     if any(s in lowered for s in ('not found', "couldn't find remote ref", 'does not appear to be a git repository')):
         return 'not_found'
     if any(s in lowered for s in ('authentication', 'permission', ' 401', ' 403', 'could not read username')):
@@ -171,7 +172,7 @@ def fetch_lessons(manifest, env):
 def start_session():
     """Put the agent in a session of its own and record its id (workflow stages spec §6.3).
 
-    hatchward/stop kills that session before the learn step. setsid() fails for a
+    hatchward/stop ends that session, and what left it, before the learn step. setsid() fails for a
     process group leader; then a child takes the session, and this process only
     waits for it and passes its status on.
     """

@@ -2,16 +2,19 @@
 
 The runner runs it once, in the run's container, after hatchward/stop and
 before cleanup, with the run's proxy, token and environment and nothing more.
-It gives the image's learn agent (agent/learn) two clean checkouts:
+It gives the image's learn agent (agent/learn) a clean checkout and a file:
 
 - the code: a fresh repository fetched from the stage's base branch. What the
   agent changes there becomes one commit, minus agent instruction files,
   .claude/, .riprap/, .mcp.json and .github/workflows/ at any depth, pushed
   without force to the try's own hatchward/learn/... branch, and opened as a
   pull request of its own, never onto the run's.
-- the docs vault: the review branch hatchward/lessons (or the docs branch when
-  it doesn't exist yet). Only the stage's lessons file is committed, and
-  pushed without force to hatchward/lessons for a person to merge.
+- the lessons: a copy of the stage's lessons file as the docs branch of the
+  vault has it, which is what a person approved, alone in a directory. What
+  the agent changes in it is merged into the same file on the review branch
+  hatchward/lessons, and pushed without force for a person to merge. Anyone
+  whose run can reach the vault can write that branch, so nothing on it is
+  shown to the agent or checked out (class Vault).
 
 The two are independent: either can fail without the other. The result goes
 to /run/hatchward/learn/result.json, which is advisory (the agent could
@@ -53,7 +56,10 @@ AGENT_GRACE_SECONDS = 10
 GIT_SECONDS = 45
 # Every git and gh call ends by then, so result.json is written inside the bound.
 STEP_SECONDS = 590
-LESSONS_PUSH_TRIES = 4  # the first push and up to 3 retries, each rebased on the remote branch
+# Of that, the code half leaves this much for the lessons, which come after it.
+LESSONS_SECONDS = 40
+LESSONS_PUSH_TRIES = 4  # the first push and up to 3 retries, each merged into the remote branch as it is then
+LESSONS_FILE_MAX_BYTES = 1024 * 1024  # a longer file is refused unread; a run reads workload.LESSONS_MAX_BYTES of it
 PROMPT_MAX_BYTES = 64 * 1024
 PR_BODY_MAX_BYTES = 8 * 1024
 TITLE_MAX = 256
@@ -65,6 +71,9 @@ IDENTITY = {'GIT_AUTHOR_NAME': 'hatchward-agent', 'GIT_AUTHOR_EMAIL': 'agent@hat
 EXCLUDED_NAMES = {'CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', '.mcp.json'}
 EXCLUDED_DIRS = {'.claude', '.riprap'}
 LESSONS_BRANCH = 'hatchward/lessons'
+# Set by cli(): in the run's container every other process of this user is the agent's. Anywhere
+# else (the tests) they are someone's own.
+IN_CONTAINER = False
 
 NAME = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+')
 OUTCOME = re.compile(r'failed|[a-z][a-z0-9_]{0,39}')
@@ -179,9 +188,11 @@ class Git:
             self.env.pop(key, None)
 
     def timeout(self, most):
-        return max(1.0, min(most, self.deadline - time.monotonic()))
+        return min(most, self.deadline - time.monotonic())
 
     def run(self, argv, cwd=None, timeout=GIT_SECONDS, input=None):
+        if self.timeout(timeout) <= 0:
+            return subprocess.CompletedProcess(argv, 124, b'', b'timed out')
         try:
             return subprocess.run(argv, cwd=cwd, env=self.env, input=input,
                                   stdin=None if input is not None else subprocess.DEVNULL,
@@ -269,15 +280,18 @@ def excluded(path):
 
 
 def escapes(root, path):
-    """A symlink whose target leaves the checkout."""
+    """A symlink that leaves the checkout, by its own target or through another symlink."""
     full = root / path
     if not full.is_symlink():
         return False
     target = os.readlink(full)
     if os.path.isabs(target):
         return True
-    resolved = os.path.normpath(os.path.join(os.path.dirname(path), target))
-    return resolved == '..' or resolved.startswith('../')
+    named = os.path.normpath(os.path.join(os.path.dirname(path), target))
+    if named == '..' or named.startswith('../'):
+        return True
+    top = os.path.realpath(root)
+    return os.path.commonpath([top, os.path.realpath(full)]) != top
 
 
 def utf8(path):
@@ -386,80 +400,174 @@ def front_matter(args):
     return f'---\nproject: {yaml_scalar(args["--project"])}\nstage: {yaml_scalar(args["--stage"])}\n---\n'
 
 
-def lessons_body(path):
-    try:
-        if path.is_symlink() or not path.is_file():
-            return None
-        return workload.strip_front_matter(path.read_text(encoding='utf-8', errors='replace'))
-    except OSError:
+def lessons_body(data):
+    """The lessons without their front matter, as lines that each end in a newline."""
+    text = data.decode('utf-8', errors='replace').replace('\0', '').replace('\r\n', '\n').replace('\r', '\n')
+    body = workload.strip_front_matter(text)
+    return body if not body or body.endswith('\n') else body + '\n'
+
+
+class Refused(Exception):
+    """The vault's own content stands in the way: a message for the log."""
+
+
+class Vault:
+    """One branch tip of the docs vault at a time, read and committed to as git objects.
+
+    The repository is bare and new for each use, and gone while the agent runs. No file of the
+    vault is ever checked out, so what is on the review branch can't be loaded as anyone's
+    configuration, and a symlink on it leads nowhere.
+    """
+
+    def __init__(self, git, args):
+        self.git = git
+        self.url = f'https://github.com/{args["--docs-repo"]}.git'
+        self.file = args['--docs-file']
+        self.tip = None
+
+    def __enter__(self):
+        self.path = Path(tempfile.mkdtemp(prefix='vault-', dir=WORK))
+        self.call('init', '-q', '--bare')
+        return self
+
+    def __exit__(self, *_):
+        shutil.rmtree(self.path, ignore_errors=True)
+
+    def call(self, *args, input=None):
+        result = self.git(*args, cwd=self.path, input=input)
+        if result.returncode:
+            raise RuntimeError(f'git {args[0]} failed in the vault')
+        return result.stdout
+
+    def fetch(self, branch):
+        """Make refs/heads/<branch> the tip, shallow. None, or the class of the failure."""
+        result = self.git('fetch', '-q', '--depth', '1', '--no-tags', '--', self.url, f'refs/heads/{branch}',
+                          cwd=self.path)
+        if result.returncode:
+            return workload.failure_class(result.stderr)
+        self.tip = self.call('rev-parse', 'FETCH_HEAD^{commit}').decode().strip()
         return None
+
+    def entry(self, path):
+        """(mode, object) of a path at the tip, or None."""
+        listed = self.call('ls-tree', '-z', self.tip, '--', path).decode(errors='surrogateescape')
+        if not listed:
+            return None
+        mode, _, name = listed.split('\t', 1)[0].split(' ')
+        return mode, name
+
+    def lessons(self):
+        """The lessons file's body at the tip, or None when there is no such file. Raises Refused."""
+        parts = self.file.split('/')
+        for count in range(1, len(parts)):
+            folder = '/'.join(parts[:count])
+            entry = self.entry(folder)
+            if entry is None:
+                return None
+            if entry[0] != '040000':
+                raise Refused(f'{folder} is not a folder')
+        entry = self.entry(self.file)
+        if entry is None:
+            return None
+        mode, name = entry
+        if mode not in ('100644', '100755'):
+            raise Refused(f'{self.file} is not a regular file')
+        if int(self.call('cat-file', '-s', name)) > LESSONS_FILE_MAX_BYTES:
+            raise Refused(f'{self.file} is over {LESSONS_FILE_MAX_BYTES} bytes')
+        return lessons_body(self.call('cat-file', 'blob', name))
+
+    def merge(self, waiting, approved, changed):
+        """What the agent changed in the approved lessons, made to the ones waiting for review.
+
+        Where both changed the same lines, both stay: a person reviews them.
+        """
+        names = []
+        for name, body in (('waiting', waiting), ('approved', approved), ('changed', changed)):
+            (self.path / name).write_bytes(body.encode())
+            names.append(name)
+        return self.call('merge-file', '-p', '-q', '--union', *names).decode()
+
+    def commit(self, content, message):
+        """A commit on the tip that changes the lessons file and nothing else."""
+        name = self.call('hash-object', '-w', '--stdin', input=content.encode()).decode().strip()
+        self.call('read-tree', self.tip)
+        self.call('update-index', '--add', '--cacheinfo', f'100644,{name},{self.file}')
+        tree = self.call('write-tree').decode().strip()
+        commit = self.call('commit-tree', tree, '-p', self.tip, '-F', '-', input=message.encode()).decode().strip()
+        changed = self.call('diff-tree', '-r', '--name-only', '-z', '--no-renames', self.tip, commit)
+        if changed.decode(errors='surrogateescape') != f'{self.file}\0':
+            raise RuntimeError('the lessons commit holds more than the lessons file')
+        return commit
+
+    def push(self, commit):
+        return self.git('push', '-q', '--no-verify', '--', self.url, f'{commit}:refs/heads/{LESSONS_BRANCH}',
+                        cwd=self.path)
 
 
 def prepare_docs(git, args):
-    """The vault checkout and the lessons file, or the docs result when there can be none."""
-    checkout = Checkout(git, WORK / 'docs', args['--docs-repo'])
-    failure = checkout.fetch(LESSONS_BRANCH)
-    if failure is not None and workload.failure_class(failure.stderr) == 'not_found' and checkout.config:
-        failure = checkout.fetch(args['--docs-branch'])
-    if failure is not None:
-        return None, None, {'state': 'unreachable', 'reason': workload.failure_class(failure.stderr)}
-    lessons = checkout.path / args['--docs-file']
-    body = lessons_body(lessons)
-    if body is None:
-        if lessons.exists() or lessons.is_symlink():
-            return None, None, {'state': 'unreachable', 'reason': 'rejected'}
-        body = ''
-        lessons.parent.mkdir(parents=True, exist_ok=True)
-        lessons.write_text(front_matter(args))
-    return checkout, body, None
+    """The approved lessons, in a file for the agent: (the file, its body, None), or the docs result.
+
+    Both branches are looked at first. With a file or a symlink where the lessons' folder belongs,
+    on either, there is nowhere to put a lesson, and the agent is not asked for one.
+    """
+    with Vault(git, args) as vault:
+        reason = vault.fetch(LESSONS_BRANCH)
+        if reason is None:
+            vault.lessons()
+        elif reason != 'not_found':
+            return None, None, {'state': 'unreachable', 'reason': reason}
+        reason = vault.fetch(args['--docs-branch'])
+        if reason is not None:
+            return None, None, {'state': 'unreachable', 'reason': reason}
+        approved = vault.lessons() or ''
+    lessons = WORK / 'docs' / args['--docs-file']
+    lessons.parent.mkdir(parents=True)
+    lessons.write_bytes((front_matter(args) + approved).encode())
+    return lessons, approved, None
 
 
-def finish_docs(git, checkout, original, args):
-    checkout.restore()
-    lessons = checkout.path / args['--docs-file']
-    real_root = os.path.realpath(checkout.path)
-    if not os.path.realpath(lessons).startswith(real_root + os.sep):
-        return {'state': 'unchanged'}
-    body = lessons_body(lessons)
-    if body is None or body.strip() == original.strip():
-        return {'state': 'unchanged'}
-    lessons.write_text(front_matter(args) + body.lstrip('\n'))
-    if git('add', '--', args['--docs-file'], cwd=checkout.path).returncode:
-        raise RuntimeError('cannot stage the lessons')
-    if not staged_changes(checkout):
+def read_lessons(args):
+    """What the agent left in its lessons file, or None when it removed it. Raises Refused."""
+    lessons = WORK / 'docs' / args['--docs-file']
+    if os.path.realpath(lessons) != os.path.join(os.path.realpath(WORK), 'docs', args['--docs-file']):
+        raise Refused('the lessons file is behind a symlink')
+    if not lessons.exists():
+        return None
+    if not lessons.is_file():
+        raise Refused('the lessons file is not a regular file')
+    with lessons.open('rb') as file:
+        data = file.read(LESSONS_FILE_MAX_BYTES + 1)
+    if len(data) > LESSONS_FILE_MAX_BYTES:
+        raise Refused(f'the lessons file is over {LESSONS_FILE_MAX_BYTES} bytes')
+    return lessons_body(data)
+
+
+def finish_docs(git, approved, args):
+    changed = read_lessons(args)
+    if changed is None or changed.strip() == approved.strip():
         return {'state': 'unchanged'}
     message = f'Lessons from {args["--stage"]} (Hatchward)\n\nHatchward-Learn: {assignment_id()}\n'
-    if git('commit', '-q', '--no-verify', '-F', '-', cwd=checkout.path, input=message.encode()).returncode:
-        raise RuntimeError('cannot commit the lessons')
-    if committed_paths(checkout) != [args['--docs-file']]:
-        raise RuntimeError('the lessons commit holds more than the lessons file')
-    for attempt in range(LESSONS_PUSH_TRIES):
-        pushed = checkout.push(LESSONS_BRANCH)
-        if pushed.returncode == 0:
-            return {'state': 'pushed'}
-        reason = workload.failure_class(pushed.stderr)
-        if reason != 'rejected' or attempt == LESSONS_PUSH_TRIES - 1 or not rebase_lessons(checkout, args):
-            return {'state': 'push_failed', 'reason': reason}
-    return {'state': 'push_failed', 'reason': 'rejected'}
-
-
-def rebase_lessons(checkout, args):
-    """Put the lessons commit on the remote hatchward/lessons as it is now. False on any conflict."""
-    git = checkout.git
-    fetched = git('fetch', '-q', '--depth', '1', '--no-tags', '--',
-                  f'https://github.com/{checkout.repo}.git', f'refs/heads/{LESSONS_BRANCH}', cwd=checkout.path)
-    if fetched.returncode:
-        return False
-    tip = git('rev-parse', 'FETCH_HEAD', cwd=checkout.path).stdout.decode().strip()
-    # The agent's other edits in the vault are never pushed; they would only stop the rebase.
-    if (git('reset', '-q', '--hard', 'HEAD', cwd=checkout.path).returncode
-            or git('clean', '-ffdxq', cwd=checkout.path).returncode):
-        return False
-    if git('rebase', '-q', '--onto', tip, 'HEAD~1', cwd=checkout.path).returncode:
-        git('rebase', '--abort', cwd=checkout.path)
-        return False
-    checkout.base = tip
-    return committed_paths(checkout) == [args['--docs-file']]
+    with Vault(git, args) as vault:
+        for _ in range(LESSONS_PUSH_TRIES):
+            reason = vault.fetch(LESSONS_BRANCH)
+            if reason == 'not_found':
+                reason = vault.fetch(args['--docs-branch'])
+            if reason is not None:
+                break
+            waiting = vault.lessons()
+            merged = changed if waiting is None else vault.merge(waiting, approved, changed)
+            if waiting is not None and merged.strip() == waiting.strip():
+                return {'state': 'unchanged'}  # the same lesson waits for review already
+            size, most = len(merged.encode()), workload.LESSONS_MAX_BYTES
+            if len(merged.strip().encode()) > most and size >= len((waiting or '').encode()):
+                raise Refused(f'{args["--docs-file"]} would hold more than the {most} bytes a run reads')
+            pushed = vault.push(vault.commit(front_matter(args) + merged.lstrip('\n'), message))
+            if pushed.returncode == 0:
+                return {'state': 'pushed'}
+            reason = workload.failure_class(pushed.stderr)
+            if reason != 'rejected':
+                break
+    return {'state': 'push_failed', 'reason': reason}
 
 
 def assignment_id():
@@ -471,7 +579,7 @@ def assignment_id():
 
 
 def end_session(process, grace=True):
-    """SIGTERM, then SIGKILL after the grace period, to the agent's process group and whole session.
+    """SIGTERM, then SIGKILL after the grace period, to the agent and everything it started.
 
     Also after the agent exits on its own: nothing it started may keep running while the
     wrapper commits and pushes.
@@ -479,15 +587,15 @@ def end_session(process, grace=True):
     pid = process.pid
 
     def signal_all(sig):
-        """Signal the group and, where /proc shows them, the session. False when nothing is left."""
+        """Signal the group and, in the container, all it left. False when nothing is left."""
         alive = False
         try:
             os.killpg(pid, sig)
             alive = True
         except (ProcessLookupError, PermissionError):
             pass  # gone, or only the unreaped leader is left
-        # Processes that left the group but not the session (hatchward/stop's rule).
-        for member in stop.session_members(pid) if stop.PROC.is_dir() else []:
+        # Claude Code gives each command a session of its own (hatchward/stop's rule).
+        for member in stop.others() if IN_CONTAINER else []:
             try:
                 os.kill(member, sig)
                 alive = True
@@ -535,14 +643,29 @@ def write_result(result):
         if len(data) <= RESULT_MAX_BYTES or not dropped:
             break
         result['code']['droppedPaths'] = dropped[:-1]
+    clear_result()
     path = RUN / 'learn/result.json'
     partial = path.with_name('.result.json.partial')
-    partial.write_bytes(data)
+    with partial.open('xb') as file:
+        file.write(data)
     os.replace(partial, path)
+
+
+def clear_result():
+    """Remove a result.json this step didn't write: the runner reads one even after a failure."""
+    folder = RUN / 'learn'
+    folder.chmod(0o755)
+    for name in ('result.json', '.result.json.partial'):
+        path = folder / name
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
 
 
 def learn(argv, stdin):
     started = time.monotonic()
+    clear_result()
     if not os.access(AGENT, os.X_OK):
         print('hatchward/learn: this image has no learn agent (agent/learn)', file=sys.stderr)
         return 2
@@ -561,7 +684,7 @@ def learn(argv, stdin):
     WORK.mkdir(mode=0o700)
     git = Git(env, started + STEP_SECONDS)
 
-    docs = None
+    lessons = None
     code_result = {'state': 'skipped'}
     code = Checkout(git, WORK / 'code', args['--repo'])
     if code.fetch(args['--base']) is not None:
@@ -569,9 +692,13 @@ def learn(argv, stdin):
         shutil.rmtree(code.path, ignore_errors=True)
         code, code_result = None, {'state': 'fetch_failed'}
     docs_result = {'state': 'skipped'}
-    original = None
+    approved = None
     if '--docs-repo' in args:
-        docs, original, failed = prepare_docs(git, args)
+        try:
+            lessons, approved, failed = prepare_docs(git, args)
+        except (Refused, RuntimeError, OSError, ValueError) as error:
+            print(f'hatchward/learn: lessons: {error}', file=sys.stderr)
+            failed = {'state': 'unreachable', 'reason': 'rejected'}
         if failed:
             print(f'hatchward/learn: cannot reach the docs vault ({failed["reason"]})', file=sys.stderr)
             docs_result = failed
@@ -579,25 +706,30 @@ def learn(argv, stdin):
     agent_env = dict(env, HATCHWARD_LEARN_PR_BODY=str(WORK / 'pr-body.md'))
     if code:
         agent_env['HATCHWARD_LEARN_CODE_DIR'] = str(code.path)
-    if docs:
-        agent_env['HATCHWARD_LESSONS_FILE'] = str(docs.path / args['--docs-file'])
-        agent_env['HATCHWARD_LEARN_DOCS_DIR'] = str(docs.path)
+    if lessons:
+        agent_env['HATCHWARD_LESSONS_FILE'] = str(lessons)
     where = WHERE_TO_WRITE.replace('{{stage}}', args['--stage'])
     text = prompt.decode('utf-8', errors='replace').rstrip('\n') + '\n\n' + where
     status = run_agent(text.encode(), agent_env, started + AGENT_SECONDS)
     print(f'hatchward/learn: the agent exited with status {status}', file=sys.stderr)
     git.configure()  # the agent could have rewritten the first configuration
+    clear_result()  # or written a result of its own
 
     if code:
+        if lessons:
+            git.deadline -= LESSONS_SECONDS
         try:
             code_result = finish_code(git, code, args)
         except (RuntimeError, OSError, ValueError) as error:
             print(f'hatchward/learn: code: {error}', file=sys.stderr)
             code_result = {'state': 'push_failed'}
-    if docs:
+    if lessons:
+        # What the runner reads if the step is ended from here on: the code's result is not lost.
+        write_result({'code': dict(code_result), 'docs': {'state': 'push_failed', 'reason': 'network'}})
+        git.deadline = started + STEP_SECONDS
         try:
-            docs_result = finish_docs(git, docs, original, args)
-        except (RuntimeError, OSError, ValueError) as error:
+            docs_result = finish_docs(git, approved, args)
+        except (Refused, RuntimeError, OSError, ValueError) as error:
             print(f'hatchward/learn: lessons: {error}', file=sys.stderr)
             docs_result = {'state': 'push_failed', 'reason': 'rejected'}
     write_result({'code': code_result, 'docs': docs_result})
@@ -606,6 +738,8 @@ def learn(argv, stdin):
 
 
 def cli():
+    global IN_CONTAINER
+    IN_CONTAINER = True
     try:
         sys.exit(learn(sys.argv[1:], sys.stdin.buffer))
     except SystemExit:

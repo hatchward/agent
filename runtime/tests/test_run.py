@@ -321,6 +321,24 @@ class LessonsTests(unittest.TestCase):
         self.assertEqual(log, 'hatchward/run: no lessons: e.md is empty\n')
 
 
+class FailureClassTests(unittest.TestCase):
+    def test_the_repositorys_name_never_decides_the_class(self):
+        rejected = (" ! [rejected]        HEAD -> hatchward/lessons (fetch first)\n"
+                    "error: failed to push some refs to 'https://github.com/{}.git'\n"
+                    "hint: Updates were rejected because the remote contains work that you do not have locally.\n")
+        for name in ('acme/proxy-docs', 'acme/permissions-kb', 'acme/connection', 'acme/authentication', 'acme/vault'):
+            with self.subTest(name):
+                self.assertEqual(module.failure_class(rejected.format(name).encode()), 'rejected')
+        cases = {"remote: Repository not found.\nfatal: repository 'https://github.com/acme/proxy/' not found": 'not_found',
+                 "fatal: unable to access 'https://github.com/acme/permission/': Could not resolve host: github.com": 'network',
+                 "fatal: unable to access 'https://github.com/acme/x/': The requested URL returned error: 403": 'auth',
+                 "fatal: couldn't find remote ref refs/heads/hatchward/lessons": 'not_found',
+                 'timed out': 'network'}
+        for text, expected in cases.items():
+            with self.subTest(text):
+                self.assertEqual(module.failure_class(text), expected)
+
+
 class SessionTests(unittest.TestCase):
     """The agent gets a session of its own, recorded for hatchward/stop."""
 

@@ -73,7 +73,7 @@ async function runSession(f: Fixture) {
   await Bun.write(join(dir, "0b9c.jsonl"), "{}\n");
 }
 
-test("resumes the run's own session with the learn prompt alone on stdin, and may edit both checkouts", async () => {
+test("resumes the run's own session with the learn prompt alone on stdin, and adds the code checkout alone", async () => {
   const f = await fixture();
   await runSession(f);
   const r = await runScript(script, f.fake, env(f), { stdin: PROMPT });
@@ -92,8 +92,6 @@ test("resumes the run's own session with the learn prompt alone on stdin, and ma
     "--continue",
     "--add-dir",
     f.code,
-    "--add-dir",
-    f.docs,
   ]);
   const stdin = await Bun.file(join(f.fake.log, "claude-stdin")).text();
   expect(stdin).toBe(PROMPT);
@@ -102,12 +100,12 @@ test("resumes the run's own session with the learn prompt alone on stdin, and ma
   expect(everything.join("\n")).not.toContain("sentinel");
 });
 
-test("starts a fresh session when the run left none, and adds only the checkouts that exist", async () => {
+test("starts a fresh session when the run left none, and adds no code checkout when there is none", async () => {
   const f = await fixture();
   const r = await runScript(
     script,
     f.fake,
-    env(f, { HATCHWARD_LEARN_CODE_DIR: "", HATCHWARD_LEARN_DOCS_DIR: "" }),
+    env(f, { HATCHWARD_LEARN_CODE_DIR: "" }),
     { stdin: PROMPT },
   );
   expect(r.code).toBe(0);

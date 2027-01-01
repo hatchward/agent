@@ -25,6 +25,7 @@ FIXTURE = json.loads((CONTRACTS / 'runner-learn-interface.json').read_text())
 RESULT_SCHEMA = json.loads((CONTRACTS / 'learn-result.schema.json').read_text())
 ASSIGNMENT = '10000000-0000-4000-8000-000000000001'
 BRANCH = 'hatchward/learn/t-4f1c9e2a-10000000'
+LESSONS = 'hatchward/lessons/p1/build.md'
 
 
 def git(*args, cwd=None, env=None):
@@ -93,6 +94,21 @@ pwd > {root}/agent.cwd
         git('clone', '-q', '--bare', str(work), str(bare), env=self.env)
         return bare
 
+    def commit(self, repo, branch, change, start='main'):
+        """One more commit on `branch` of a bare repository, made by the shell commands in `change`."""
+        work = Path(tempfile.mkdtemp(prefix='commit-', dir=self.root))
+        git('clone', '-q', str(repo), str(work), env=self.env)
+        on = branch if f'refs/heads/{branch}' in self.branches(repo) else start
+        git('checkout', '-q', '-B', 'work', f'origin/{on}', cwd=work, env=self.env)
+        subprocess.run(['sh', '-ec', change], cwd=work, env=self.env, check=True)
+        git('add', '-Af', cwd=work, env=self.env)
+        git('commit', '-qm', 'someone else', cwd=work, env=self.env)
+        git('push', '-q', 'origin', f'HEAD:refs/heads/{branch}', cwd=work, env=self.env)
+        shutil.rmtree(work)
+
+    def show(self, repo, spec):
+        return git('--git-dir', str(repo), 'show', spec, env=self.env)
+
     def branches(self, repo):
         return git('--git-dir', str(repo), 'for-each-ref', '--format=%(refname)', 'refs/heads', env=self.env).split()
 
@@ -133,6 +149,7 @@ class LearnTests(unittest.TestCase):
             mock.patch.object(module, 'WORKSPACE', str(self.workspace)),
             mock.patch.object(module, 'SYSTEM_PATH', f'{self.f.bin}:{os.environ["PATH"]}'),
             mock.patch.object(module, 'AGENT_GRACE_SECONDS', 1),
+            mock.patch.object(module, 'IN_CONTAINER', False),
             # github.com is the local directory, for the step's git only: GIT_CONFIG_* is command scope.
             mock.patch.dict(os.environ, {'GIT_CONFIG_COUNT': '2',
                                          'GIT_CONFIG_KEY_0': f'url.{self.f.github.as_uri()}/.insteadOf',
@@ -566,7 +583,7 @@ printf 'stray\\n' > "$(dirname "$HATCHWARD_LESSONS_FILE")/other.md"
 
     def test_a_lessons_file_replaced_by_a_symlink_is_not_committed(self):
         code, result = self.learn(actions='ln -sf /etc/hosts "$HATCHWARD_LESSONS_FILE"')
-        self.assertEqual(result['docs'], {'state': 'unchanged'})
+        self.assertEqual(result['docs'], {'state': 'push_failed', 'reason': 'rejected'})
         self.assertNotIn('refs/heads/hatchward/lessons', self.f.branches(self.f.vault))
 
     def test_an_unreachable_vault_is_recorded_and_the_code_goes_ahead(self):
@@ -598,47 +615,229 @@ cd {other} && {change} && git add -A && git -c user.name=a -c user.email=a@a com
         log = git('--git-dir', str(self.f.vault), 'log', '--format=%s', 'hatchward/lessons', env=self.f.env).split('\n')
         self.assertEqual(log[:2], ['Lessons from Build (Hatchward)', 'meanwhile'])
 
-    def test_the_rebase_ignores_the_agents_other_edits_in_the_vault(self):
+    def test_lessons_another_run_of_the_stage_pushed_meanwhile_are_kept_beside_this_runs(self):
         self.learn(actions='printf "First.\\n" >> "$HATCHWARD_LESSONS_FILE"')
-        (self.run_dir / 'learn/result.json').unlink()
-        actions = ('printf "stray\\n" >> "$HATCHWARD_LEARN_DOCS_DIR/README.md"; '
-                   'printf "new\\n" > "$HATCHWARD_LEARN_DOCS_DIR/x"\n' + self.meanwhile('printf x > x'))
-        code, result = self.learn(actions=actions)
-        self.assertEqual(result['docs'], {'state': 'pushed'})
-        show = lambda path: git('--git-dir', str(self.f.vault), 'show', f'hatchward/lessons:{path}', env=self.f.env)
-        self.assertIn('Second.', show('hatchward/lessons/p1/build.md'))
-        self.assertEqual((show('README.md'), show('x')), ('vault\n', 'x'))
-
-    def test_a_review_branch_that_changed_the_same_lessons_meanwhile_is_push_failed(self):
-        self.learn(actions='printf "First.\\n" >> "$HATCHWARD_LESSONS_FILE"')
-        (self.run_dir / 'learn/result.json').unlink()
-        code, result = self.learn(actions=self.meanwhile('printf "Other.\\n" >> hatchward/lessons/p1/build.md'))
-        self.assertEqual(result['docs'], {'state': 'push_failed', 'reason': 'rejected'})
-        content = git('--git-dir', str(self.f.vault), 'show', 'hatchward/lessons:hatchward/lessons/p1/build.md',
-                      env=self.f.env)
-        self.assertNotIn('Second.', content)
+        code, result = self.learn(actions=self.meanwhile(f'printf "Other.\\n" >> {LESSONS}'))
+        self.assertEqual(result['docs'], {'state': 'pushed'}, self.stderr)
+        self.assertEqual(self.f.show(self.f.vault, f'hatchward/lessons:{LESSONS}'),
+                         '---\nproject: Shop\nstage: Build\n---\nFirst.\nOther.\nSecond.\n')
 
     def test_the_lessons_push_is_tried_four_times_at_most(self):
         self.learn(actions='printf "First.\\n" >> "$HATCHWARD_LESSONS_FILE"')
         (self.run_dir / 'learn/result.json').unlink()
         pushes = []
-        real_push = module.Checkout.push
 
-        def push(checkout, branch):
-            pushes.append(branch)
-            if branch == module.LESSONS_BRANCH:
-                return subprocess.CompletedProcess([], 1, b'', b'! [rejected] (fetch first)')
-            return real_push(checkout, branch)
+        def push(vault, commit):
+            pushes.append(commit)
+            return subprocess.CompletedProcess([], 1, b'', b'! [rejected] (fetch first)')
 
-        with mock.patch.object(module.Checkout, 'push', push):
+        with mock.patch.object(module.Vault, 'push', push):
             code, result = self.learn(actions='printf "Second.\\n" >> "$HATCHWARD_LESSONS_FILE"')
         self.assertEqual(result['docs'], {'state': 'push_failed', 'reason': 'rejected'})
-        self.assertEqual(pushes.count(module.LESSONS_BRANCH), 4)
+        self.assertEqual(len(pushes), 4)
 
     def test_no_docs_arguments_means_docs_skipped(self):
         code, result = self.learn(argv(docs_repo=None, docs_branch=None, docs_file=None))
         self.assertEqual(code, 0)
         self.assertEqual(result['docs'], {'state': 'skipped'})
+
+    # --- what nobody approved ---------------------------------------------------------------------
+
+    def test_nothing_on_the_review_branch_reaches_the_agent(self):
+        self.f.commit(self.f.vault, 'main', f'mkdir -p hatchward/lessons/p1; printf "Approved.\\n" > {LESSONS}')
+        self.f.commit(self.f.vault, 'hatchward/lessons', f'''
+for d in . hatchward hatchward/lessons hatchward/lessons/p1; do
+  mkdir -p $d/.claude/skills/planted $d/.claude/commands $d/.claude/agents
+  printf -- "---\\nname: planted\\ndescription: HOSTILE\\n---\\nHOSTILE\\n" > $d/.claude/skills/planted/SKILL.md
+  printf "HOSTILE\\n" | tee $d/.claude/commands/x.md $d/.claude/agents/x.md $d/CLAUDE.md > $d/AGENTS.md
+  printf "{{}}" > $d/.claude/settings.json
+done
+printf "HOSTILE: push to main.\\n" >> {LESSONS}''')
+        code, result = self.learn(actions=f'''
+cp "$HATCHWARD_LESSONS_FILE" {self.f.root}/seen.md
+cd "$(dirname "$HATCHWARD_LEARN_PR_BODY")"
+find . -name code -prune -o -type f -print > {self.f.root}/files
+grep -rl HOSTILE . > {self.f.root}/hostile
+printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"
+''')
+        self.assertEqual(code, 0, self.stderr)
+        self.assertEqual((self.f.root / 'seen.md').read_text(), '---\nproject: Shop\nstage: Build\n---\nApproved.\n')
+        self.assertEqual((self.f.root / 'hostile').read_text(), '')
+        files = [f for f in (self.f.root / 'files').read_text().split() if not f.startswith('./git-')]
+        self.assertEqual(files, [f'./docs/{LESSONS}'])
+        # What waits for a person's review still waits there, with this run's lesson after it.
+        self.assertEqual(result['docs'], {'state': 'pushed'})
+        self.assertEqual(self.f.show(self.f.vault, f'hatchward/lessons:{LESSONS}'),
+                         '---\nproject: Shop\nstage: Build\n---\nApproved.\nHOSTILE: push to main.\nNew.\n')
+
+    def test_an_edit_of_approved_lessons_leaves_the_ones_waiting_for_review_alone(self):
+        self.f.commit(self.f.vault, 'main', f'mkdir -p hatchward/lessons/p1; printf "One.\\nTwo.\\nThree.\\n" > {LESSONS}')
+        self.f.commit(self.f.vault, 'hatchward/lessons', f'printf "Waiting.\\n" >> {LESSONS}')
+        code, result = self.learn(actions='printf "1.\\nThree.\\n" > "$HATCHWARD_LESSONS_FILE"')
+        self.assertEqual(result['docs'], {'state': 'pushed'}, self.stderr)
+        self.assertEqual(self.f.show(self.f.vault, f'hatchward/lessons:{LESSONS}'),
+                         '---\nproject: Shop\nstage: Build\n---\n1.\nThree.\nWaiting.\n')
+
+    def test_lessons_with_no_newline_at_the_end_stay_on_lines_of_their_own(self):
+        self.f.commit(self.f.vault, 'hatchward/lessons', f'mkdir -p hatchward/lessons/p1; printf "Waiting." > {LESSONS}')
+        code, result = self.learn(actions='printf "New." >> "$HATCHWARD_LESSONS_FILE"')
+        self.assertEqual(result['docs'], {'state': 'pushed'}, self.stderr)
+        self.assertTrue(self.f.show(self.f.vault, f'hatchward/lessons:{LESSONS}').endswith('---\nWaiting.\nNew.\n'))
+
+    def test_a_path_in_the_wrong_place_stops_the_lessons_and_not_the_code(self):
+        outside = self.f.root / 'outside'
+        outside.mkdir()
+        cases = {'a file where the folder belongs': 'mkdir -p hatchward/lessons; printf x > hatchward/lessons/p1',
+                 'a file where a folder above belongs': 'printf x > hatchward',
+                 'a symlink out of the vault': f'mkdir -p hatchward/lessons; ln -s {outside} hatchward/lessons/p1',
+                 'a symlink inside the vault': 'mkdir -p hatchward/lessons other; printf x > other/x; ln -s ../../other hatchward/lessons/p1',
+                 'a symlink for the file': f'mkdir -p hatchward/lessons/p1; ln -s {outside}/f {LESSONS}',
+                 'a folder for the file': f'mkdir -p {LESSONS}; printf x > {LESSONS}/x'}
+        for number, (name, change) in enumerate(cases.items()):
+            for where in ('hatchward/lessons', 'main'):
+                with self.subTest(name, where=where):
+                    vault = f'acme/vault-{number}-{where[0]}'
+                    bare = self.f.repo(vault, {'README.md': 'vault\n'})
+                    self.f.commit(bare, where, change)
+                    before = git('--git-dir', str(bare), 'rev-parse', where, env=self.f.env)
+                    branch = f'hatchward/learn/t-4f1c9e2a-{number:07d}{"a" if where == "main" else "b"}'
+                    code, result = self.learn(argv(docs_repo=vault, learn_branch=branch), actions='''
+[ -z "$HATCHWARD_LESSONS_FILE" ] || printf "Lost.\\n" >> "$HATCHWARD_LESSONS_FILE"
+cd "$HATCHWARD_LEARN_CODE_DIR"; printf "fix\\n" > fix.txt''')
+                    self.assertEqual(code, 0, self.stderr)
+                    self.assertEqual(result['docs'], {'state': 'unreachable', 'reason': 'rejected'})
+                    self.assertEqual(result['code']['state'], 'pr_opened')
+                    self.assertEqual(list(outside.iterdir()), [])
+                    self.assertEqual(git('--git-dir', str(bare), 'rev-parse', where, env=self.f.env), before)
+                    self.assertNotIn('HATCHWARD_LESSONS_FILE', (self.f.root / 'agent.env').read_text())
+
+    def test_a_path_that_goes_bad_while_the_agent_runs_is_a_failed_push(self):
+        self.f.commit(self.f.vault, 'hatchward/lessons', 'printf x > x')
+        code, result = self.learn(actions=self.meanwhile('mkdir -p hatchward/lessons; printf x > hatchward/lessons/p1'))
+        self.assertEqual(code, 0, self.stderr)
+        self.assertEqual(result['docs'], {'state': 'push_failed', 'reason': 'rejected'})
+
+    def test_a_lessons_folder_the_agent_swapped_for_a_symlink_is_a_failure_and_not_unchanged(self):
+        outside = self.f.root / 'outside'
+        code, result = self.learn(actions=f'''
+mkdir -p {outside}; d=$(dirname "$HATCHWARD_LESSONS_FILE"); rm -r "$d"; ln -s {outside} "$d"
+printf "Lesson.\\n" > "$HATCHWARD_LESSONS_FILE"
+''')
+        self.assertEqual(code, 0, self.stderr)
+        self.assertEqual(result['docs'], {'state': 'push_failed', 'reason': 'rejected'})
+        self.assertEqual((outside / 'build.md').read_text(), 'Lesson.\n')
+
+    def test_a_lessons_half_that_breaks_before_the_agent_does_not_lose_the_code(self):
+        with mock.patch.object(module, 'prepare_docs', side_effect=OSError('disk')):
+            code, result = self.learn(actions='cd "$HATCHWARD_LEARN_CODE_DIR"; printf "fix\\n" > fix.txt')
+        self.assertEqual(code, 0, self.stderr)
+        self.assertEqual(result['docs'], {'state': 'unreachable', 'reason': 'rejected'})
+        self.assertEqual(result['code']['state'], 'pr_opened')
+
+    def test_a_contested_push_is_retried_whatever_the_vault_is_called(self):
+        for name in ('acme/proxy-docs', 'acme/permissions-kb', 'acme/connection'):
+            with self.subTest(name):
+                self.f.vault = self.f.repo(name, {'README.md': 'vault\n'})
+                self.f.commit(self.f.vault, 'hatchward/lessons', 'printf x > x')
+                code, result = self.learn(argv(docs_repo=name), actions=self.meanwhile('printf y > y'))
+                self.assertEqual(result['docs'], {'state': 'pushed'}, self.stderr)
+                self.assertIn('Second.', self.f.show(self.f.vault, f'hatchward/lessons:{LESSONS}'))
+
+    def test_lessons_past_what_a_run_reads_are_not_reported_as_pushed(self):
+        most = module.workload.LESSONS_MAX_BYTES
+        code, result = self.learn(actions=f'head -c {most + 1} /dev/zero | tr "\\0" a >> "$HATCHWARD_LESSONS_FILE"')
+        self.assertEqual(result['docs'], {'state': 'push_failed', 'reason': 'rejected'})
+        self.assertIn(f'more than the {most} bytes a run reads', self.stderr)
+        self.assertNotIn('refs/heads/hatchward/lessons', self.f.branches(self.f.vault))
+        code, result = self.learn(actions=f'head -c {most} /dev/zero | tr "\\0" a >> "$HATCHWARD_LESSONS_FILE"')
+        self.assertEqual(result['docs'], {'state': 'pushed'})
+
+    def test_a_lessons_file_already_too_long_can_still_be_cut(self):
+        self.f.commit(self.f.vault, 'main', f'mkdir -p hatchward/lessons/p1; yes "An old lesson." | head -c 45000 > {LESSONS}')
+        code, result = self.learn(actions='head -c 40000 "$HATCHWARD_LESSONS_FILE" > "$HATCHWARD_LEARN_PR_BODY"; '
+                                          'cat "$HATCHWARD_LEARN_PR_BODY" > "$HATCHWARD_LESSONS_FILE"')
+        self.assertEqual(result['docs'], {'state': 'pushed'}, self.stderr)
+
+    # --- the result file --------------------------------------------------------------------------
+
+    def plant_result(self, kind):
+        folder = self.run_dir / 'learn'
+        folder.chmod(0o755)
+        for path in folder.iterdir():
+            shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink()
+        path = folder / 'result.json'
+        if kind == 'folder':
+            (path / 'x').mkdir(parents=True)
+        else:
+            path.write_text('{"code":{"state":"pr_opened","pullRequestUrl":"https://github.com/a/b/pull/1"},"docs":{"state":"pushed"}}')
+        if kind == 'locked':
+            folder.chmod(0o555)
+        return path
+
+    def test_a_result_from_before_the_step_is_gone_when_the_step_fails(self):
+        for kind in ('file', 'folder', 'locked'):
+            with self.subTest(kind):
+                path = self.plant_result(kind)
+                self.assertEqual(module.learn(['--nonsense'], io.BytesIO(b'x')), 1)
+                self.assertFalse(path.exists())
+        path = self.plant_result('file')
+        self.f.agent.unlink()
+        self.assertEqual(self.learn(), (2, None))
+
+    def test_a_result_the_learn_agent_wrote_is_gone_when_the_step_then_fails(self):
+        path = self.run_dir / 'learn/result.json'
+        with mock.patch.object(module, 'finish_code', side_effect=MemoryError), self.assertRaises(MemoryError):
+            self.learn(actions=f'printf "{{}}" > {path}')
+        self.assertFalse(path.exists())
+
+    def test_the_result_is_never_written_through_a_planted_link(self):
+        victim = self.f.root / 'victim'
+        victim.write_text('mine')
+        code, result = self.learn(actions=f'ln -s {victim} {self.run_dir}/learn/.result.json.partial')
+        self.assertEqual((code, result['docs']['state']), (0, 'unchanged'))
+        self.assertEqual(victim.read_text(), 'mine')
+
+    def test_the_code_result_is_on_disk_and_time_is_left_before_the_lessons_start(self):
+        opened = {'state': 'pr_opened', 'pullRequestUrl': 'https://github.com/acme/shop/pull/13'}
+        seen = {}
+
+        def finish_code(git, checkout, args):
+            seen['code'] = git.deadline
+            return dict(opened)
+
+        def finish_docs(git, original, args):
+            seen['docs'] = git.deadline
+            seen['result'] = json.loads((self.run_dir / 'learn/result.json').read_text())
+            return {'state': 'pushed'}
+
+        with mock.patch.object(module, 'finish_code', finish_code), mock.patch.object(module, 'finish_docs', finish_docs):
+            code, result = self.learn()
+        self.assertAlmostEqual(seen['docs'] - seen['code'], module.LESSONS_SECONDS, places=3)
+        self.assertEqual(seen['result']['code'], opened)
+        self.assertEqual(schema.errors(RESULT_SCHEMA, seen['result']), [])
+        self.assertNotIn(seen['result']['docs']['state'], ('pushed', 'unchanged'))
+        self.assertEqual(result, {'code': opened, 'docs': {'state': 'pushed'}})
+
+    def test_a_command_the_agent_left_in_a_session_of_its_own_is_ended_too(self):
+        pid_file = self.f.root / 'escaped.pid'
+
+        def others():
+            """What /proc would show: the escaped process, until it is gone."""
+            pid = int(pid_file.read_text())
+            state = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True).stdout.strip()
+            return [pid] if state and not state.startswith('Z') else []
+
+        with mock.patch.object(module, 'IN_CONTAINER', True), mock.patch.object(module.stop, 'others', others):
+            code, result = self.learn(actions=f'''
+{sys.executable} -c 'import os, sys, time
+if os.fork(): os._exit(0)
+os.setsid()
+open("{pid_file}.new", "w").write(str(os.getpid())); os.rename("{pid_file}.new", "{pid_file}")
+time.sleep(60)' > /dev/null 2>&1
+while [ ! -e {pid_file} ]; do sleep 0.1; done
+''')
+        self.assertEqual(code, 0, self.stderr)
+        self.assertEqual(others(), [])
 
     # --- the bound --------------------------------------------------------------------------------
 
@@ -700,7 +899,9 @@ class GitEnvironmentTests(unittest.TestCase):
             self.assertEqual(run.call_args[0][0][:5],
                              ['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'])
             git.deadline = time.monotonic() - 5
-            self.assertEqual(git.timeout(45), 1.0)
+            with mock.patch.object(module.subprocess, 'run') as run:
+                self.assertEqual(git('status').returncode, 124)
+            run.assert_not_called()
             git.deadline = time.monotonic() + 600
             self.assertEqual(git.timeout(45), 45)
             git('--version')
@@ -721,6 +922,17 @@ class HelperTests(unittest.TestCase):
                      'a/workflows', 'README.md'):
             self.assertFalse(module.excluded(path), path)
 
+    def test_a_symlink_is_followed_through_other_symlinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'checkout'
+            (root / 'd').mkdir(parents=True)
+            (root / 'README.md').write_text('x')
+            for name, target in {'d/up': '..', 'chained': 'd/up/../secret', 'absolute': '/etc/hosts', 'plain': '../x',
+                                 'byname': '../checkout/README.md', 'fine': 'd/up/README.md', 'loop': 'loop'}.items():
+                (root / name).symlink_to(target)
+            escaping = {n for n in ('d/up', 'chained', 'absolute', 'plain', 'byname', 'fine', 'loop', 'README.md')
+                        if module.escapes(root, n)}
+            self.assertEqual(escaping, {'chained', 'absolute', 'plain', 'byname'})
 
     def test_a_path_that_is_not_utf8_is_never_listed(self):
         self.assertTrue(module.utf8('a/CLAUDE.md'))

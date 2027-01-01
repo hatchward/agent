@@ -2,90 +2,74 @@
 
 Cancelling hatchward/run's `docker exec` kills only the host-side process; the
 agent inside the container keeps running. hatchward/run starts the agent in a
-session of its own and records the session id in /run/hatchward/agent.sid.
-This sends SIGKILL to every process still in that session and waits, at most
-WAIT_SECONDS, until none is left.
+session of its own and records it in /run/hatchward/agent.sid, but that session
+is not all of it: Claude Code starts each command in a new session, and one the
+agent left in the background has no live ancestor to find it by. So this goes
+by the user. In the container only the agent's side runs as the agent's user:
+the supervisor, the gateway and the filesystem have users of their own, and the
+runner's other commands as this user have ended. It sends SIGKILL to every
+process of this user but itself, and waits, at most WAIT_SECONDS, until none is
+left. That covers the recorded session, whatever agent.sid says by now: the
+agent can write it.
 
-It runs as the agent's user (stop.sh), so the kernel lets it signal only the
-agent's own processes: a forged agent.sid can't reach the bootstrap, the
-gateway or anything else root or another user runs. An agent that deliberately
-left its session survives this, as it could push elsewhere anyway (§8).
+It runs as the agent's user (stop.sh), so the kernel lets it signal nothing else.
 
-Exit 0: no agent process is left (or no agent ever started). Exit 1: the
-session id is unusable, or a process is still there after WAIT_SECONDS.
+Exit 0: no agent process is left (or no agent ever started). Exit 1: one is
+still there after WAIT_SECONDS.
 """
 import os
 from pathlib import Path
-import re
 import signal
-import stat
 import sys
 import time
 
-RUN = Path('/run/hatchward')
 PROC = Path('/proc')
 WAIT_SECONDS = 8.0  # inside the contract's 10 s, which also covers the exec and Python starting
 POLL_SECONDS = 0.1
 
 
-def read_session():
-    """The recorded session id, or None when no agent started. Raises ValueError when unusable."""
-    # The agent can write the file it links to: no symlink chain, no FIFO, no device, and a short read.
+def status(pid):
+    """(state, parent, real user) of a process, or None when it has gone."""
     try:
-        fd = os.open(RUN / 'agent.sid', os.O_RDONLY | os.O_NONBLOCK)
-    except FileNotFoundError:
+        lines = (PROC / str(pid) / 'status').read_text(errors='replace').splitlines()
+    except OSError:
         return None
-    except OSError as error:
-        raise ValueError('agent.sid cannot be opened') from error
+    # Name: is the first line, and the kernel escapes a newline in it, so it can't pass for another.
+    fields = dict(line.split(':', 1) for line in lines if ':' in line)
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise ValueError('agent.sid is not a regular file')
-        text = os.read(fd, 16).decode('ascii', errors='replace')
-    finally:
-        os.close(fd)
-    if not re.fullmatch(r'[0-9]{1,10}\n?', text):
-        raise ValueError('agent.sid is not a session id')
-    sid = int(text)
-    if sid <= 1:
-        raise ValueError(f'refusing session {sid}')
-    if sid == os.getsid(0):
-        raise ValueError('agent.sid names hatchward/stop\'s own session')
-    return sid
+        return fields['State'].split()[0], int(fields['PPid']), int(fields['Uid'].split()[0])
+    except (KeyError, IndexError, ValueError):
+        return None
 
 
-def session_members(sid):
-    """Live processes in session `sid`. Zombies are gone already: they only wait to be reaped."""
+def others():
+    """Live processes of this user, other than this one and its ancestors.
+
+    Zombies are gone already: they only wait to be reaped.
+    """
+    own, pid = set(), os.getpid()
+    while pid > 0 and pid not in own:
+        own.add(pid)
+        found = status(pid)
+        pid = found[1] if found else 0
     members = []
     for entry in PROC.iterdir():
-        if not entry.name.isdigit():
+        if not entry.name.isdigit() or int(entry.name) in own:
             continue
-        try:
-            stat = (entry / 'stat').read_text()
-        except OSError:
-            continue  # it exited while we looked
-        # The command name is in parentheses and may itself hold spaces or ')'.
-        fields = stat.rpartition(')')[2].split()
-        if len(fields) >= 4 and fields[0] != 'Z' and fields[3] == str(sid):
+        found = status(entry.name)
+        if found and found[0] not in 'ZX' and found[2] == os.getuid():
             members.append(int(entry.name))
     return sorted(members)
 
 
 def stop():
-    try:
-        sid = read_session()
-    except ValueError as error:
-        print(f'hatchward/stop: {error}', file=sys.stderr)
-        return 1
-    if sid is None:
-        return 0
     deadline = time.monotonic() + WAIT_SECONDS
     while True:
-        members = session_members(sid)
+        members = others()
         if not members:
             return 0
         if time.monotonic() >= deadline:
-            print(f'hatchward/stop: {len(members)} process(es) of session {sid} still running',
-                  file=sys.stderr)
+            print(f'hatchward/stop: {len(members)} process(es) of the agent still running', file=sys.stderr)
             return 1
         for pid in members:
             try:

@@ -7,6 +7,22 @@ All notable changes to the agent images are documented here. Format follows
 
 ## [Unreleased]
 
+### Security
+- Learn: nothing on the vault's `hatchward/lessons` branch, which any run can write and nobody
+  has approved, reaches the learn agent any more. It gets the approved lessons file alone, and
+  the vault is never checked out or passed to Claude Code as a directory.
+
+### Fixed
+- Learn: a file or symlink in the wrong place in the vault no longer stops the code pull
+  request, writes outside the vault, or reports `unchanged`.
+- Learn: two runs of one stage that learn at once keep both runs' lessons, and a contested push
+  is retried whatever the vault's repository is called.
+- Learn: a slow code half leaves time for the lessons, and its result is written first. A
+  `result.json` from before the step is removed.
+- Learn: lessons past the 32 KiB a run reads are `push_failed`, not `pushed`.
+- Learn: a symlink that leaves the checkout through another symlink is left out.
+- `hatchward/stop` and `hatchward/learn` also end commands the agent left in sessions of their own.
+
 ## [0.11.0]
 
 ### Changed
