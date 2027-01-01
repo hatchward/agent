@@ -404,9 +404,13 @@ def front_matter(args):
 
 def lessons_body(data):
     """The lessons without their front matter, as lines that each end in a newline."""
+    return workload.strip_front_matter(normal(data))
+
+
+def normal(data):
+    """A file as text in lines that each end in a newline."""
     text = data.decode('utf-8', errors='replace').replace('\0', '').replace('\r\n', '\n').replace('\r', '\n')
-    body = workload.strip_front_matter(text)
-    return body if not body or body.endswith('\n') else body + '\n'
+    return text if not text or text.endswith('\n') else text + '\n'
 
 
 def lines(text):
@@ -462,8 +466,7 @@ def what_a_run_reads(data):
 
 def plain_front_matter(data):
     """Whether a lessons file has nothing but the names this step writes before its lessons."""
-    data = data.replace(b'\0', b'').replace(b'\r\n', b'\n').replace(b'\r', b'\n')  # as lessons_body
-    return bool(re.match(rb'(?!---\n)|---\n((project|stage): [^\n]*\n)*---(\n|$)', data))
+    return bool(re.match(r'(?!---\n)|---\n((project|stage): [^\n]*\n)*---\n', normal(data)))
 
 
 class Refused(Exception):
@@ -553,7 +556,7 @@ class Vault:
 
 
 def prepare_docs(git, args):
-    """The approved lessons, in a file for the agent: (the file, its body, None), or the docs result.
+    """The approved lessons, in a file for the agent: (the file, the approved one, None), or the docs result.
 
     Both branches are looked at first. With a file or a symlink where the lessons' folder belongs,
     on either, there is nowhere to put a lesson, and the agent is not asked for one.
@@ -567,10 +570,10 @@ def prepare_docs(git, args):
         reason = vault.fetch(args['--docs-branch'])
         if reason is not None:
             return None, None, {'state': 'unreachable', 'reason': reason}
-        approved = lessons_body(vault.lessons() or b'')
+        approved = vault.lessons() or b''
     lessons = WORK / 'docs' / args['--docs-file']
     lessons.parent.mkdir(parents=True)
-    lessons.write_bytes((front_matter(args) + approved).encode())
+    lessons.write_bytes((front_matter(args) + lessons_body(approved)).encode())
     return lessons, approved, None
 
 
@@ -584,10 +587,12 @@ def read_lessons(args):
     if not lessons.is_file():
         raise Refused('the lessons file is not a regular file')
     with lessons.open('rb') as file:
-        data = file.read(LESSONS_FILE_MAX_BYTES + 1)
-    if len(data) > LESSONS_FILE_MAX_BYTES:
-        raise Refused(f'the lessons file is over {LESSONS_FILE_MAX_BYTES} bytes')
-    return lessons_body(data)
+        most = LESSONS_FILE_MAX_BYTES + len(front_matter(args).encode())
+        data = file.read(most + 1)
+    if len(data) > most:
+        raise Refused(f'the lessons file is over {most} bytes')
+    # Anything but the names in the front matter is the agent's text, in the wrong place.
+    return lessons_body(data if plain_front_matter(data) else b'---\n---\n' + data)
 
 
 def finish_docs(git, approved, args):
@@ -597,7 +602,8 @@ def finish_docs(git, approved, args):
     stays as it is, and what the agent added follows it: the agent never saw that text, and no rule
     for finding its place in there, or what to take out of it, was safe.
     """
-    changed = read_lessons(args)
+    changed, file = read_lessons(args), approved
+    approved = lessons_body(file)
     if changed is None:
         print('hatchward/learn: lessons: the agent deleted the lessons file, which changes nothing', file=sys.stderr)
         return {'state': 'unchanged'}
@@ -614,8 +620,11 @@ def finish_docs(git, approved, args):
                 break
             waiting = vault.lessons()
             body = lessons_body(waiting or b'')
-            if waiting is None or body.strip() == approved.strip() and plain_front_matter(waiting):
-                content = (front_matter(args) + changed.lstrip('\n')).encode()
+            if waiting is None or waiting == file or body.strip('\n') == approved.strip('\n') and plain_front_matter(waiting):
+                head = front_matter(args)
+                if waiting and not plain_front_matter(waiting):  # a person approved more than the names
+                    head = normal(waiting).removesuffix(body)
+                content = (head + changed.lstrip('\n')).encode()
             elif body.strip() == changed.strip() or block and f'\n{block}' in f'\n{body}':
                 print('hatchward/learn: lessons: the same change waits for review already', file=sys.stderr)
                 return {'state': 'pushed'}

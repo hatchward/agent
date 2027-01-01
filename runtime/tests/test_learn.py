@@ -704,6 +704,35 @@ printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"
         result, file = self.joined('A\nWRONG\n', b'---\nproject: x\n---\nA\nWRONG\n', 'New.\nA\n')
         self.assertEqual((result, file), ({'state': 'pushed'}, b'---\nproject: Shop\nstage: Build\n---\nNew.\nA\n'))
 
+    def test_front_matter_a_person_approved_is_not_a_change_that_waits_and_is_kept(self):
+        head = '---\ntags: x\n---\n'
+        for change, lessons in (("sed -i.bak /WRONG/d", 'A\n'), ("sed -i.bak s/WRONG/Right/", 'A\nRight\n')):
+            with self.subTest(lessons=lessons):
+                name = f'acme/tags{len(lessons)}'
+                bare = self.f.repo(name, {LESSONS: head + 'A\nWRONG\n'})
+                code, result = self.learn(argv(docs_repo=name), actions=f'{change} "$HATCHWARD_LESSONS_FILE"')
+                self.assertEqual(result['docs'], {'state': 'pushed'}, self.stderr)
+                self.assertEqual(self.f.show(bare, f'hatchward/lessons:{LESSONS}'), head + lessons)
+
+    def test_lessons_approved_while_the_agent_ran_are_not_undone(self):
+        self.f.commit(self.f.vault, 'main', f'mkdir -p hatchward/lessons/p1; printf "A\\n" > {LESSONS}')
+        change = self.meanwhile(f'printf "Approved since.\\n" >> {LESSONS}').replace('-b hatchward/lessons', '-b main').replace('HEAD:hatchward/lessons', 'HEAD:main')
+        code, result = self.learn(actions=change)
+        self.assertEqual(result['docs'], {'state': 'pushed'}, self.stderr)
+        self.assertTrue(self.f.show(self.f.vault, f'hatchward/lessons:{LESSONS}').startswith('A\nApproved since.\n'))
+
+    def test_what_the_agent_wrote_where_the_front_matter_goes_is_not_dropped(self):
+        for left in ('---\nproject: Shop\nUse bun.\n---\nA\n', '---\nUse bun.\n\n---\nA\n'):
+            for waiting in (b'---\nproject: x\n---\nA\n', b'A\nW\n'):
+                with self.subTest(left=left, waiting=waiting):
+                    result, file = self.joined('A\n', waiting, left)
+                    self.assertEqual(result, {'state': 'pushed'}, self.stderr)
+                    self.assertIn('Use bun.', module.what_a_run_reads(file).decode())
+
+    def test_indentation_that_waits_is_kept(self):
+        result, file = self.joined('A\n', b'    A\n', 'A\nN\n')
+        self.assertTrue(file.startswith(b'    A\n'), file)
+
     def test_nothing_is_taken_out_while_other_changes_wait(self):
         waiting = b'A\nWRONG\nWaiting.\n'
         self.assertEqual(self.joined('A\nWRONG\n', waiting, 'A\n'), ({'state': 'push_failed', 'reason': 'rejected'}, waiting))

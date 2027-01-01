@@ -346,9 +346,10 @@ a learn step only to an image that declares the feature.
    `$HATCHWARD_LEARN_PR_BODY` (at most 8 KiB).
 7. **The lessons.** One commit that holds only the lessons file, as a regular
    file, on `hatchward/lessons` (or the docs branch, before that exists), pushed
-   without force for a person to merge. If that branch's lessons are still the
-   approved ones, and its front matter holds only `project` and `stage`, the file
-   is the agent's, with that front matter rewritten. If anything else waits there, the
+   without force for a person to merge. If that branch's file is still the
+   approved one, or differs only in the `project` and `stage` of its front matter,
+   the file is the agent's. Those names are rewritten, and front matter with
+   anything else in it is kept as a person approved it. If anything else waits there, the
    whole file stays byte for byte, and one block follows it under
    `# From another run`: every section of the agent's file that isn't word for
    word in the approved one, whole. A section starts at a `#` or `##` heading,
