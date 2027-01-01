@@ -347,10 +347,11 @@ a learn step only to an image that declares the feature.
 7. **The lessons.** One commit that holds only the lessons file, as a regular
    file, on `hatchward/lessons` (or the docs branch, before that exists), pushed
    without force for a person to merge. If that branch's lessons are still the
-   approved ones, the file is the agent's, with its `project` and `stage` front
-   matter rewritten. If anything else waits there, the whole file stays byte for
+   approved ones, and its front matter holds only `project` and `stage`, the file
+   is the agent's, with that front matter rewritten. If anything else waits there, the whole file stays byte for
    byte, and what the agent added to the approved lessons follows it in one block
-   under `# From another run`, each piece under the heading it had. So a lesson
+   under `# From another run`, each piece after the heading it was under and, in a
+   list, its parent, with a few unchanged lines where that keeps it whole. So a lesson
    the agent reworded is there twice, and one it took out stays, until the
    person who reviews the branch takes the old one out; the log says so. With
    nothing added it is `push_failed`, `rejected`. A block that is there already

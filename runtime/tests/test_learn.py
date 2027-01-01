@@ -670,7 +670,7 @@ printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"
         # What waits for a person's review still waits there, with this run's lesson after it.
         self.assertEqual(result['docs'], {'state': 'pushed'})
         self.assertEqual(self.f.show(self.f.vault, f'hatchward/lessons:{LESSONS}'),
-                         '---\nproject: Shop\nstage: Build\n---\nApproved.\nHOSTILE: push to main.\nNew.\n')
+                         'Approved.\nHOSTILE: push to main.\n\n# From another run\n\nNew.\n')
 
     def test_an_edit_of_approved_lessons_leaves_the_ones_waiting_for_review_alone(self):
         self.f.commit(self.f.vault, 'main', f'mkdir -p hatchward/lessons/p1; printf "One.\\nTwo.\\nThree.\\n" > {LESSONS}')
@@ -723,6 +723,39 @@ printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"
         # The same words in somebody's lesson are not the agent's change.
         result, file = self.joined('## A\na\n', b'## A\na\n## B\n- run\n', '## A\na\n- run\n')
         self.assertEqual(file, b'## A\na\n## B\n- run\n\n# From another run\n\n## A\n\n- run\n')
+
+    def test_the_limit_is_on_what_a_run_reads_of_the_file(self):
+        most = module.workload.LESSONS_MAX_BYTES
+        for waiting in (b'A\n' + b'w\r\n' * (most // 3), b'\n' * most + b'A\nw\n'):
+            self.assertEqual(self.joined('A\n', waiting, 'A\nNew.\n'), ({'state': 'push_failed', 'reason': 'rejected'}, waiting))
+
+    def test_a_block_never_hides_what_waits_from_a_run(self):
+        waiting = b'---\nA\nW\n'  # the front matter ends at the next `---`
+        self.assertEqual(self.joined('A\n', waiting, 'A\nN\n\n---\nM\n'), ({'state': 'push_failed', 'reason': 'rejected'}, waiting))
+
+    def test_something_in_the_front_matter_waits_too(self):
+        waiting = b'---\nW waits\n---\nA\n'
+        self.assertEqual(self.joined('A\n', waiting, 'A\nN\n'), ({'state': 'pushed'}, waiting + b'\n# From another run\n\nN\n'))
+
+    def test_blank_lines_alone_are_no_change(self):
+        self.assertEqual(self.joined('A\nB\n', b'A\nB\nW\n', 'A\n\nB\n'), ({'state': 'unchanged'}, b'A\nB\nW\n'))
+
+    def test_a_lessons_file_the_agent_deleted_is_logged(self):
+        self.f.commit(self.f.vault, 'main', f'mkdir -p hatchward/lessons/p1; printf "A\\n" > {LESSONS}')
+        code, result = self.learn(actions='rm "$HATCHWARD_LESSONS_FILE"')
+        self.assertEqual(result['docs'], {'state': 'unchanged'})
+        self.assertIn('deleted the lessons file', self.stderr)
+
+    def test_a_push_that_landed_is_pushed_even_when_git_never_heard_back(self):
+        push = module.Vault.push
+
+        def lost(vault, commit):
+            push(vault, commit)
+            return subprocess.CompletedProcess([], 124, b'', b'timed out')
+
+        with mock.patch.object(module.Vault, 'push', lost):
+            code, result = self.learn(actions='printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"')
+        self.assertEqual(result['docs'], {'state': 'pushed'}, self.stderr)
 
     def test_a_block_that_would_pass_what_a_run_reads_is_not_pushed_and_cuts_nothing(self):
         waiting = b'A\n' + b'w' * (module.workload.LESSONS_MAX_BYTES - 20) + b'\n'
@@ -998,7 +1031,14 @@ class HelperTests(unittest.TestCase):
             # A new lesson that shares lines with the one it replaces is whole.
             ('## A\na\n\n**Fix**\n\na2\n', '## N\nn\n\n**Fix**\n\nn2\n', '## N\nn\n\n**Fix**\n\nn2\n'),
             # Two lessons: each piece under its own heading.
-            ('## A\na\n1\n2\n3\n## B\nb\n', '## A\na!\n1\n2\n3\n## B\nb\nb2\n', '## A\n\na!\n\n## B\n\nb2\n'),
+            ('## A\na\n' + '1\n' * 9 + '## B\nb\n', '## A\na!\n' + '1\n' * 9 + '## B\nb\nb2\n', '## A\n\na!\n\n## B\n\nb2\n'),
+            # Close together, they come as they stand.
+            ('## A\na\n1\n2\n3\n## B\nb\n', '## A\na!\n1\n2\n3\n## B\nb\nb2\n', '## A\n\na!\n1\n2\n3\n## B\nb\nb2\n'),
+            # The line above that says what the piece is about goes with it.
+            ('Never do these:\n- a\n', 'Never do these:\n- a\n- c\n', 'Never do these:\n- c\n'),
+            ('- x\n  - y\n    1\n', '- x\n  - y\n    1\n    2\n', '- x\n  - y\n    2\n'),
+            # An earlier block that a person approved.
+            ('a\n\n# From another run\n\nb\n', 'a\n\n# From another run\n\nb\nc\n', 'c\n'),
             # Fuzz seeds 70060758 and 70056257: a heading with nothing under it, twice.
             ('# Title\n\n## A0\n\n### Sub\n### Sub\n**Fix**\n', '# Title\n\n## A0\n\n### Sub\n### Sub\n', None),
             ('# Title\n\n## A0\n\n### Sub\n### Sub\n', '# Title\n\n## A0\n\n### Sub\n\n', None),
@@ -1006,6 +1046,11 @@ class HelperTests(unittest.TestCase):
             ('## A\n```\n# x\n```\n', '## A\n```\n# x\n```\nn\n', '# x\n\nn\n'),
             ('', 'n', 'n\n'), ('a\n', 'a\n\n\n', None),
         ]
+        # A new lesson that starts like the one below it, which a diff takes for the start of that one.
+        for first in ('- Never do this:\n', '**Problem**\n\n'):
+            old, new = first + '  drop\n', first + '  New.\n'
+            self.assertIn(new, module.block_of(old, new + old))
+            self.assertIn(new, module.block_of(old + 'x\n' + old, old + 'x\n' + new + old))
         for approved, left, block in cases:
             with self.subTest(approved=approved, left=left):
                 self.assertEqual(module.block_of(approved, left), f'# From another run\n\n{block}' if block else '')
@@ -1026,12 +1071,24 @@ class HelperTests(unittest.TestCase):
                 self.assertEqual(count(changed) - count(approved) - count(block), collections.Counter())
                 self.assertEqual(bool(block), module.only_in(changed, approved))
 
+    def test_a_new_lesson_is_in_the_block_whole_wherever_it_was_put(self):
+        for seed in range(5000):
+            pick = random.Random(seed)
+            lesson = lambda: ''.join(['**Problem**\n', '\n'] + pick.choices(['a\n', 'b\n', '- c\n', '\n'], k=3) + ['**Fix**\n', '- d\n', f'{pick.choice("xyz")}\n'])
+            lessons = [lesson() for _ in range(pick.randint(0, 4))]
+            new, at = lesson().replace('**Fix**', f'**Fix {seed}**'), pick.randint(0, len(lessons))
+            with self.subTest(seed=seed):
+                self.assertIn(new, module.block_of(''.join(lessons), ''.join(lessons[:at] + [new] + lessons[at:])))
+
     def test_an_agents_file_made_to_be_slow_to_compare_is_not(self):
         most = module.LESSONS_FILE_MAX_BYTES
         started = time.process_time()
         for text in ('\n' * most, '- x\n' * (most // 4), 'a\n\n' * (most // 3), '<' * most, 'a\nb\n' * 499):
             for approved, changed in ((text, text[1:]), (text[::-1], text), (text[:len(text) // 2], 'n\n' + text), ('', text)):
                 module.block_of(approved, changed)
+        module.block_of(''.join(f'a\nx{i}\n' for i in range(600)), ''.join(f'a\ny{i}\n' for i in range(600)))
+        many = [f'{i}\n' for i in range(400)]
+        module.block_of('# x\n' * 30000 + ''.join(many), '# x\n' * 30000 + ''.join(f'{line}n\n' if int(line) % 15 == 0 else line for line in many))
         self.assertLess(time.process_time() - started, 20)
 
     def test_a_path_that_is_not_utf8_is_never_listed(self):

@@ -62,7 +62,9 @@ LESSONS_SECONDS = 40
 LESSONS_PUSH_TRIES = 4  # the first push and up to 3 retries, each on the remote branch as it is then
 HEADING = re.compile(r'#{1,6}[ \t]')
 BLOCK_HEADING = '# From another run'
-DIFF_MAX = 1_000_000  # lines times lines: past it, all between the first and the last change is taken as added
+DIFF_MAX = 200_000  # lines times lines: past it, all between the first and the last change is taken as added
+JOIN_LINES = 10
+PARENT_LINES = 100
 LESSONS_FILE_MAX_BYTES = 128 * 1024  # a longer file is refused unread; a run reads workload.LESSONS_MAX_BYTES of it
 PROMPT_MAX_BYTES = 64 * 1024
 PR_BODY_MAX_BYTES = 8 * 1024
@@ -426,8 +428,9 @@ def only_in(text, other):
 def block_of(approved, changed):
     """What the agent added to the approved lessons, as one block under a heading of its own, or ''.
 
-    Every piece is copied from the agent's text as it is. The heading a piece was under is repeated
-    above it only as a label: where that is a wrong guess, nothing but the label is wrong.
+    Every piece is copied from the agent's text as it is, a few lines too many rather than too few.
+    The lines above it that say what it is about, the heading and in a list the parent, are repeated
+    as labels: where one is a wrong guess, nothing but the label is wrong.
     """
     if not only_in(changed, approved):
         return ''
@@ -435,32 +438,70 @@ def block_of(approved, changed):
     start = len(os.path.commonprefix([old, new]))
     end = len(os.path.commonprefix([old[start:][::-1], new[start:][::-1]]))
     old, last = old[start:len(old) - end], len(new) - end
-    pieces = [(start, last)]
+    found = [(start, last)]
     if len(old) * (last - start) <= DIFF_MAX:
-        pieces = []
-        for tag, _, _, a, b in difflib.SequenceMatcher(None, old, new[start:last], autojunk=False).get_opcodes():
-            if tag in ('equal', 'delete'):
-                continue
-            # Lessons share lines like `**Fix**`: a few between two pieces belong to the new one.
-            if pieces and start + a - pieces[-1][1] <= 3:
-                a = pieces.pop()[0] - start
-            pieces.append((start + a, start + b))
-    block, label = [BLOCK_HEADING], None
+        codes = difflib.SequenceMatcher(None, old, new[start:last], autojunk=False).get_opcodes()
+        found = [(start + a, start + b) for tag, _, _, a, b in codes if tag in ('insert', 'replace')]
+    pieces = []
+    for a, b in found:
+        # A new lesson that starts like the next one: a diff takes its first lines for the next one's.
+        size = b - a
+        while a and b - a < 2 * size and new[a - 1] == new[a - 1 + size]:
+            a -= 1
+        # Lessons share lines like `**Fix**`: a few between two pieces belong to the new one.
+        while pieces and a - pieces[-1][1] <= JOIN_LINES:
+            a = min(a, pieces.pop()[0])
+        pieces.append((a, b))
+    heads = [None]  # for each line, the last heading before it
+    for i, line in enumerate(new):
+        heads.append(i if HEADING.match(line) else heads[-1])
+    block, done = [BLOCK_HEADING], 0
     for a, b in pieces:
-        piece = ''.join(new[a:b]).strip('\n')
-        if not piece.strip():
+        while a < b and not new[a].strip():
+            a += 1
+        if a == b:
             continue
-        heading = next((line for line in reversed(new[:a]) if HEADING.match(line)), None)
-        if heading and heading != label and not HEADING.match(piece):
-            block.append(heading.rstrip('\n'))
-        block.append(piece)
-        label = next((line for line in reversed(new[:b]) if HEADING.match(line)), None)
+        labels = []
+        if heads[a + 1] != a:
+            if heads[a] is not None and heads[a] != (heads[done] if done else None) and new[heads[a]].strip() != BLOCK_HEADING:
+                block.append(new[heads[a]].rstrip('\n'))
+            labels = parents(new, a, done)
+        block.append(''.join(labels + new[a:b]).rstrip('\n'))
+        done = b
     return '\n\n'.join(block) + '\n'
+
+
+def parents(new, at, stop):
+    """The lines just above that the line `at` belongs to: less indented, or ending in a colon."""
+    def indent(line):
+        return len(line) - len(line.lstrip())
+
+    found, depth = [], indent(new[at])
+    for line in reversed(new[max(stop, at - PARENT_LINES):at]):
+        if not line.strip() or HEADING.match(line):
+            break
+        intro = line.rstrip().endswith(':') and not re.match(r'\s*([-*+]|\d+[.)])\s', line)
+        if indent(line) < depth or intro and indent(line) == depth:
+            found.insert(0, line)
+            depth = indent(line)
+            if intro:
+                break
+    return found
 
 
 def with_block(waiting, block):
     """The waiting file, byte for byte, then the block."""
     return waiting + (b'' if waiting.endswith(b'\n') else b'\n') + b'\n' + block.encode()
+
+
+def what_a_run_reads(data):
+    """The lessons in a file as hatchward/run takes them, before it cuts them at LESSONS_MAX_BYTES."""
+    return workload.strip_front_matter(data.decode('utf-8', errors='replace')).encode()
+
+
+def plain_front_matter(data):
+    """Whether a lessons file has nothing but the names this step writes before its lessons."""
+    return bool(re.match(rb'(?!---\r?\n)|---\r?\n((project|stage): .*\r?\n)*---(\r?\n|$)', data))
 
 
 class Refused(Exception):
@@ -595,7 +636,10 @@ def finish_docs(git, approved, args):
     for finding its place in there, or what to take out of it, was safe.
     """
     changed = read_lessons(args)
-    if changed is None or changed.strip() == approved.strip():
+    if changed is None:
+        print('hatchward/learn: lessons: the agent deleted the lessons file, which changes nothing', file=sys.stderr)
+        return {'state': 'unchanged'}
+    if not only_in(changed, approved) and not only_in(approved, changed):
         return {'state': 'unchanged'}
     block = block_of(approved, changed)
     message = f'Lessons from {args["--stage"]} (Hatchward)\n\nHatchward-Learn: {assignment_id()}\n'
@@ -608,8 +652,8 @@ def finish_docs(git, approved, args):
                 break
             waiting = vault.lessons()
             body = lessons_body(waiting or b'')
-            if waiting is None or body.strip() == approved.strip():
-                text, content = changed, (front_matter(args) + changed.lstrip('\n')).encode()
+            if waiting is None or body.strip() == approved.strip() and plain_front_matter(waiting):
+                content = (front_matter(args) + changed.lstrip('\n')).encode()
             elif body.strip() == changed.strip() or block and f'\n{block}' in f'\n{body}':
                 print('hatchward/learn: lessons: the same change waits for review already', file=sys.stderr)
                 return {'state': 'pushed'}
@@ -619,15 +663,20 @@ def finish_docs(git, approved, args):
                           'for review, the old ones stay', file=sys.stderr)
                 if not block:
                     raise Refused('the agent added nothing, and nothing is taken out while other changes wait')
-                text, content = f'{body}\n{block}', with_block(waiting, block)
-            size, most = len(text.encode()), workload.LESSONS_MAX_BYTES
-            if len(text.strip().encode()) > most and size >= len(body.encode()):
+                content = with_block(waiting, block)
+                if not what_a_run_reads(content).startswith(what_a_run_reads(waiting)):
+                    raise Refused(f'the front matter of {args["--docs-file"]} on {LESSONS_BRANCH} has no end')
+            most = workload.LESSONS_MAX_BYTES
+            if len(what_a_run_reads(content).rstrip()) > most and len(content) >= len(waiting or b''):
                 raise Refused(f'{args["--docs-file"]} would hold more than the {most} bytes a run reads')
-            pushed = vault.push(vault.commit(content, message))
+            commit = vault.commit(content, message)
+            pushed = vault.push(commit)
             if pushed.returncode == 0:
                 return {'state': 'pushed'}
             reason = workload.failure_class(pushed.stderr)
             if reason != 'rejected':
+                if vault.fetch(LESSONS_BRANCH) is None and vault.tip == commit:
+                    return {'state': 'pushed'}  # only the answer was lost
                 break
     return {'state': 'push_failed', 'reason': reason}
 
