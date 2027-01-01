@@ -318,9 +318,11 @@ a learn step only to an image that declares the feature.
    lessons file, as the vault's docs branch has it, is copied to the same path
    under `/tmp/hatchward-learn/docs`, with nothing beside it. Any run that can
    reach the vault can push to its `hatchward/lessons` branch, so the vault is
-   never checked out and the agent is given nothing from that branch. A file or
-   a symlink where the lessons' folder belongs, on either branch, is
-   `unreachable` with reason `rejected`; the code half goes ahead.
+   never checked out and the agent is given nothing from that branch. It may
+   therefore repeat a lesson that already waits there. A file or a symlink where
+   the lessons' folder belongs, or anything but a regular file of at most 1 MiB
+   at the file's own path, on either branch, is `unreachable` with reason
+   `rejected` until a person repairs the branch; the code half goes ahead.
 5. **The learn agent.** `agent/learn` runs from `/workspace` with the run's
    environment plus `HATCHWARD_LESSONS_FILE`, `HATCHWARD_LEARN_PR_BODY` and
    `HATCHWARD_LEARN_CODE_DIR`. Its prompt is the
@@ -347,10 +349,13 @@ a learn step only to an image that declares the feature.
    exists): one commit that holds only the lessons file, as a regular file with
    its `project` and `stage` front matter rewritten, pushed without force for a
    person to merge. Where the change and the lessons already waiting there touch
-   the same lines, both stay, for that person to sort out. When the branch moves
+   the same place, the waiting ones stay, less the lines the agent removed, and
+   the agent's new lines follow them. When the branch moves
    under it, the merge is done again on the new tip and pushed, up to 3 times.
    A file that would hold more than the 32 KiB a run reads is not pushed
-   (`push_failed`, `rejected`), unless the change makes it shorter.
+   (`push_failed`, `rejected`), unless the change makes it shorter: a full
+   review branch takes no more lessons for the stage until a person merges or
+   trims it.
 8. **The result.** `result.json` (at most 4 KiB) holds `code.state`
    (`pr_opened`, `unchanged`, `fetch_failed`, `push_failed`, `pr_failed` or
    `skipped`, with `pullRequestUrl`, `branch` and `droppedPaths` where they

@@ -4,14 +4,14 @@
 
 Every request body is appended to <log>, one per line. The answers are scripted by the last
 prompt: with "## Where to write" in it (the learn step), Claude reads the lessons file and adds
-a line to it with its own tools; with any other, it leaves a command running in the background.
+a line to it with its own tools; with any other, it runs a command that outlasts the run.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import sys
 
 PORT, LOG, LESSONS = int(sys.argv[1]), sys.argv[2], sys.argv[3]
-RUN = [('Bash', {'command': 'sleep 987 > /dev/null 2>&1 & echo started', 'description': 'Leave a command running'})]
+RUN = [('Bash', {'command': 'sleep 987', 'description': 'Run a long command'})]
 LEARN = [('Read', {'file_path': LESSONS}),
          ('Edit', {'file_path': LESSONS, 'old_string': 'Approved lesson.', 'new_string': 'Approved lesson.\nA new lesson.'})]
 

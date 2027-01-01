@@ -70,6 +70,11 @@ class StopTests(unittest.TestCase):
         self.assertEqual(self.stop(fake), 0)
         self.assertEqual(fake.killed, [])
 
+    def test_a_process_one_look_missed_is_still_found(self):
+        looks = iter([[], [43], []])
+        with mock.patch.object(module, 'look', lambda: next(looks)):
+            self.assertEqual(module.others(), [43])
+
     def test_its_own_ancestors_and_the_unreaped_are_left_alone(self):
         fake = FakeProc(self.proc, {SELF: (800, AGENT, 'R'), 800: (700, AGENT, 'S'), 700: (0, AGENT, 'S'),
                                     43: (1, AGENT, 'Z')})

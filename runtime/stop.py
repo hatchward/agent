@@ -45,8 +45,14 @@ def status(pid):
 def others():
     """Live processes of this user, other than this one and its ancestors.
 
-    Zombies are gone already: they only wait to be reaped.
+    None only when three looks in a row see none: a process that forks and exits while we look
+    hides its child from that one.
     """
+    return next(filter(None, (look() for _ in range(3))), [])
+
+
+def look():
+    """One pass over /proc. Zombies are gone already: they only wait to be reaped."""
     own, pid = set(), os.getpid()
     while pid > 0 and pid not in own:
         own.add(pid)

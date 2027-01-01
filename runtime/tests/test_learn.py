@@ -678,6 +678,45 @@ printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"
         self.assertEqual(self.f.show(self.f.vault, f'hatchward/lessons:{LESSONS}'),
                          '---\nproject: Shop\nstage: Build\n---\n1.\nThree.\nWaiting.\n')
 
+    def merged(self, approved, waiting, left):
+        """The result, and the review branch's lessons, after an agent that was given `approved` leaves `left`."""
+        name = f'acme/m{len(list(self.f.github.glob("acme/*")))}'
+        bare = self.f.repo(name, {'README.md': 'vault\n', **({LESSONS: approved} if approved else {})})
+        text = self.f.root / 'text'
+        text.write_text(waiting)
+        self.f.commit(bare, 'hatchward/lessons', f'mkdir -p hatchward/lessons/p1; cp {text} {LESSONS}')
+        text.write_text(left)
+        code, result = self.learn(argv(docs_repo=name), actions=f'cat {text} > "$HATCHWARD_LESSONS_FILE"')
+        self.assertEqual(code, 0, self.stderr)
+        return result['docs']['state'], module.lessons_body(
+            self.f.show(bare, f'hatchward/lessons:{LESSONS}').encode())
+
+    def test_a_lesson_written_like_one_that_waits_is_kept_whole_beside_it(self):
+        lesson = '## {0}\n\n**Symptom**\n\nThe build failed in CI with exit code 1.\n\n**Fix**\n\nRun `bun {0}` first.\n'
+        lint, types = lesson.format('lint'), lesson.format('tsc')
+        self.assertEqual(self.merged('', lint, types), ('pushed', lint + types))
+        self.assertEqual(self.merged('A\n', 'A\n' + lint, 'A\n' + types), ('pushed', 'A\n' + lint + types))
+
+    def test_what_the_agent_removes_or_replaces_beside_a_waiting_lesson_is_gone(self):
+        self.assertEqual(self.merged('A\nWRONG\n', 'A\nWRONG\nWaiting\n', 'A\n'), ('pushed', 'A\nWaiting\n'))
+        self.assertEqual(self.merged('Use npm\n', 'Use npm\nWaiting\n', 'Use bun\n'), ('pushed', 'Waiting\nUse bun\n'))
+        self.assertEqual(self.merged('## A\n\na\n\n## B\n\nb\n', '## A\n\na\n\n## B\n\nb\n\n## C\n\nc\n', '## A\n\na\n'),
+                         ('pushed', '## A\n\na\n\n## C\n\nc\n'))
+
+    def test_a_removal_that_cannot_be_made_is_not_reported_as_unchanged(self):
+        approved, waiting = '## A\na1\na2\n', '## A\na1\nreworded\n## B\na1\nb\n'
+        self.assertEqual(self.merged(approved, waiting, ''), ('push_failed', waiting))
+        self.assertEqual(self.merged(approved, waiting, 'New\n'), ('pushed', waiting + 'New\n'))
+        # Gone from the review branch already: nothing is left to do, and the other lesson is not touched.
+        self.assertEqual(self.merged('## A\na1\n', '## B\nb\n', ''), ('unchanged', '## B\nb\n'))
+
+    def test_a_lesson_that_waits_already_is_not_added_again(self):
+        self.assertEqual(self.merged('A\n', 'A\nX\nN\n', 'A\nN\n'), ('unchanged', 'A\nX\nN\n'))
+
+    def test_lines_that_look_like_conflict_markers_are_only_text(self):
+        marks = ''.join(f'{c * n}{label}\n' for n in (7, 64) for c, label in (('<', ' a'), ('|', ' b'), ('=', ''), ('>', ' c')))
+        self.assertEqual(self.merged('', marks, 'New\n'), ('pushed', marks + 'New\n'))
+
     def test_lessons_with_no_newline_at_the_end_stay_on_lines_of_their_own(self):
         self.f.commit(self.f.vault, 'hatchward/lessons', f'mkdir -p hatchward/lessons/p1; printf "Waiting." > {LESSONS}')
         code, result = self.learn(actions='printf "New." >> "$HATCHWARD_LESSONS_FILE"')
@@ -787,9 +826,15 @@ printf "Lesson.\\n" > "$HATCHWARD_LESSONS_FILE"
 
     def test_a_result_the_learn_agent_wrote_is_gone_when_the_step_then_fails(self):
         path = self.run_dir / 'learn/result.json'
-        with mock.patch.object(module, 'finish_code', side_effect=MemoryError), self.assertRaises(MemoryError):
+        with mock.patch.object(module, 'finish_code', side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
             self.learn(actions=f'printf "{{}}" > {path}')
         self.assertFalse(path.exists())
+
+    def test_a_code_half_that_breaks_in_any_way_does_not_lose_the_lessons_or_the_result(self):
+        with mock.patch.object(module, 'finish_code', side_effect=MemoryError):
+            code, result = self.learn(actions='printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"')
+        self.assertEqual((code, result), (0, {'code': {'state': 'push_failed'}, 'docs': {'state': 'pushed'}}))
 
     def test_the_result_is_never_written_through_a_planted_link(self):
         victim = self.f.root / 'victim'

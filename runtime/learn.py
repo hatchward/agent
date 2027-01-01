@@ -26,6 +26,7 @@ and against the agent's leftovers, not a boundary: git and gh run from the
 system's own directories, with git configuration this step writes, and every
 checkout's .git/config is put back before the step's own git commands run.
 """
+import difflib
 import json
 import os
 from pathlib import Path
@@ -340,7 +341,8 @@ def read_agent_text(path):
     try:
         if path.is_symlink() or not path.is_file():
             return ''
-        data = path.read_bytes()[:PR_BODY_MAX_BYTES]
+        with path.open('rb') as file:
+            data = file.read(PR_BODY_MAX_BYTES)
     except OSError:
         return ''
     return data.decode('utf-8', errors='ignore').strip()
@@ -405,6 +407,35 @@ def lessons_body(data):
     text = data.decode('utf-8', errors='replace').replace('\0', '').replace('\r\n', '\n').replace('\r', '\n')
     body = workload.strip_front_matter(text)
     return body if not body or body.endswith('\n') else body + '\n'
+
+
+def lines(text):
+    """Split at newlines alone, each kept: str.splitlines() also splits at a form feed and others."""
+    return re.findall(r'[^\n]*\n', text)
+
+
+def both(waiting, approved, changed):
+    """One conflict of Vault.merge: the waiting lines without what the agent removed, then what it added.
+
+    And whether something it removed had to stay: the waiting lessons changed that passage as
+    well, and a line of it found elsewhere may belong to another lesson.
+    """
+    def find(run, start=0):
+        return next((i for i in range(start, len(kept) - len(run) + 1) if kept[i:i + len(run)] == run), None)
+
+    kept, added, stayed, here = list(waiting), [], False, 0
+    for tag, a, b, c, d in difflib.SequenceMatcher(None, approved, changed, autojunk=False).get_opcodes():
+        at = find(approved[a:b], here)
+        if tag == 'equal':
+            here = here if at is None else at + b - a
+            continue
+        added += changed[c:d]
+        if at is not None:
+            del kept[at:at + b - a]
+            here = at
+        elif any(line.strip() and line in kept for line in approved[a:b]):
+            stayed = True
+    return (kept if find(added) is not None else kept + added), stayed
 
 
 class Refused(Exception):
@@ -479,13 +510,37 @@ class Vault:
     def merge(self, waiting, approved, changed):
         """What the agent changed in the approved lessons, made to the ones waiting for review.
 
-        Where both changed the same lines, both stay: a person reviews them.
+        Where both changed the same place, the waiting lessons stay whole, less the lines the agent
+        removed, and its new lines follow them. (git's own --union interleaves two lessons that
+        share some lines, and brings back a removed line that has a waiting lesson beside it.)
         """
-        names = []
+        names, size = [], 64
+        while any(line.startswith(c * size) for c in '<|=>' for body in (waiting, approved, changed)
+                  for line in body.split('\n')):
+            size += 1
         for name, body in (('waiting', waiting), ('approved', approved), ('changed', changed)):
             (self.path / name).write_bytes(body.encode())
             names.append(name)
-        return self.call('merge-file', '-p', '-q', '--union', *names).decode()
+        result = self.git('merge-file', '-p', '-q', '--diff3', f'--marker-size={size}', *names, cwd=self.path)
+        if not 0 <= result.returncode < 124:  # the number of conflicts; 124 is this step's timeout
+            raise RuntimeError('git merge-file failed in the vault')
+        merged, block, side, stayed = [], None, 0, False
+        for line in lines(result.stdout.decode()):
+            if line.startswith('<' * size):
+                block, side = [[], [], []], 0
+            elif line.startswith('|' * size) or line.startswith('=' * size):
+                side += 1
+            elif line.startswith('>' * size):
+                text, left = both(*block)
+                merged, block, stayed = merged + text, None, stayed or left
+            else:
+                (merged if block is None else block[side]).append(line)
+        if stayed:
+            print('hatchward/learn: lessons: the review branch changed a passage the agent removed; it stays',
+                  file=sys.stderr)
+            if ''.join(merged) == waiting:
+                raise Refused('none of the change could be made to the review branch')
+        return ''.join(merged)
 
     def commit(self, content, message):
         """A commit on the tip that changes the lessons file and nothing else."""
@@ -568,6 +623,11 @@ def finish_docs(git, approved, args):
             if reason != 'rejected':
                 break
     return {'state': 'push_failed', 'reason': reason}
+
+
+def describe(error):
+    """This step's own message, or the type alone: never a provider's text or a token in the log."""
+    return str(error) if isinstance(error, (Refused, RuntimeError)) else type(error).__name__
 
 
 def assignment_id():
@@ -696,8 +756,8 @@ def learn(argv, stdin):
     if '--docs-repo' in args:
         try:
             lessons, approved, failed = prepare_docs(git, args)
-        except (Refused, RuntimeError, OSError, ValueError) as error:
-            print(f'hatchward/learn: lessons: {error}', file=sys.stderr)
+        except Exception as error:
+            print(f'hatchward/learn: lessons: {describe(error)}', file=sys.stderr)
             failed = {'state': 'unreachable', 'reason': 'rejected'}
         if failed:
             print(f'hatchward/learn: cannot reach the docs vault ({failed["reason"]})', file=sys.stderr)
@@ -720,8 +780,8 @@ def learn(argv, stdin):
             git.deadline -= LESSONS_SECONDS
         try:
             code_result = finish_code(git, code, args)
-        except (RuntimeError, OSError, ValueError) as error:
-            print(f'hatchward/learn: code: {error}', file=sys.stderr)
+        except Exception as error:  # whatever it is, the lessons and the result still come
+            print(f'hatchward/learn: code: {describe(error)}', file=sys.stderr)
             code_result = {'state': 'push_failed'}
     if lessons:
         # What the runner reads if the step is ended from here on: the code's result is not lost.
@@ -729,8 +789,8 @@ def learn(argv, stdin):
         git.deadline = started + STEP_SECONDS
         try:
             docs_result = finish_docs(git, approved, args)
-        except (Refused, RuntimeError, OSError, ValueError) as error:
-            print(f'hatchward/learn: lessons: {error}', file=sys.stderr)
+        except Exception as error:
+            print(f'hatchward/learn: lessons: {describe(error)}', file=sys.stderr)
             docs_result = {'state': 'push_failed', 'reason': 'rejected'}
     write_result({'code': code_result, 'docs': docs_result})
     print(f'hatchward/learn: code {code_result["state"]}, lessons {docs_result["state"]}', file=sys.stderr)

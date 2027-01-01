@@ -1061,8 +1061,8 @@ pass "learn step: hatchward/stop, hatchward/learn with agent/learn, result.json,
 
 # 15. The same with the real, pinned Claude Code and no credential: a stand-in
 # for the model API on localhost scripts it (tests/lib/fake_model.py), with
-# the network off. Claude Code starts a command in a session of its own, which
-# hatchward/stop must still end. Then the vault's review branch, which nobody
+# the network off. The run is cut off in the middle of a command, which Claude
+# Code started in a session of its own: hatchward/stop must end both. Then the vault's review branch, which nobody
 # approved, holds hostile lessons and a planted .claude at every level: none of
 # it may be in any request Claude sends, while a skill on the code's approved
 # base is there, so the check can tell. The lesson Claude adds with its own
@@ -1082,10 +1082,11 @@ export ANTHROPIC_BASE_URL=http://127.0.0.1:8399
 python3 -I /fake_model.py 8399 /tmp/model.log /tmp/hatchward-learn/docs/$file &
 sleep 1
 setpriv --reuid=1000 --regid=1000 --clear-groups env HOME=/home/agent ANTHROPIC_API_KEY=sk-smoke \
-  setsid -w sh -c "cd /workspace; echo \$\$ > $run/workload/agent.sid; /home/agent/.local/bin/claude -p --dangerously-skip-permissions \"SMOKE RUN\"" < /dev/null
-left=$(ps -eo sess=,args= | sed -n "s/^ *\([0-9]*\) sleep 987\$/\1/p")
-echo "left-running=$(printf "%s" "$left" | grep -c .)"
-[ "$left" = "$(cat $run/workload/agent.sid)" ] && echo "left-in-the-recorded-session" || echo "left-in-another-session"
+  setsid sh -c "cd /workspace; echo \$\$ > $run/workload/agent.sid; exec /home/agent/.local/bin/claude -p --dangerously-skip-permissions \"SMOKE RUN\"" < /dev/null &
+command_session() { ps -eo sess=,args= | sed -n "s/^ *\([0-9]*\) sleep 987\$/\1/p"; }
+for _ in $(seq 60); do [ -z "$(command_session)" ] || break; sleep 0.5; done
+echo "running=$(command_session | grep -c .)"
+[ "$(command_session)" = "$(cat $run/workload/agent.sid)" ] && echo "in-the-recorded-session" || echo "in-another-session"
 /usr/local/bin/hatchward/stop && echo "stop-exit=0"
 ps -eo args= | grep -q "^sleep 987" && echo "command-survived" || echo "command-gone"
 export HOME=/root GIT_CONFIG_NOSYSTEM=1
@@ -1117,10 +1118,10 @@ out="$(docker run --rm -i "${CAPS[@]}" --network none --entrypoint sh \
   -v "$(cd "$(dirname "$0")" && pwd)/tests/lib/fake_model.py":/fake_model.py:ro \
   "$claude" -c "$real_probe" < /dev/null 2>"$last_stderr")"
 printf '%s\n' "$out" | sed 's/^/smoke:   /'
-contains "$out" "left-running=1" "Claude Code left the command running"
-contains "$out" "left-in-another-session" "Claude Code gives a command a session of its own"
+contains "$out" "running=1" "Claude Code is running its command"
+contains "$out" "in-another-session" "Claude Code gives a command a session of its own"
 contains "$out" "stop-exit=0" "hatchward/stop finished"
-contains "$out" "command-gone" "hatchward/stop ended the command Claude Code left"
+contains "$out" "command-gone" "hatchward/stop ended the command as well as Claude Code"
 contains "$out" "learn-exit=0" "hatchward/learn finished"
 contains "$out" 'result={"code":{"state":"unchanged"},"docs":{"state":"pushed"}}' "result.json"
 contains "$out" "control-seen=yes" "a skill on the approved base is in Claude's requests"
