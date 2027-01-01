@@ -348,16 +348,17 @@ a learn step only to an image that declares the feature.
    file, on `hatchward/lessons` (or the docs branch, before that exists), pushed
    without force for a person to merge. If that branch's lessons are still the
    approved ones, and its front matter holds only `project` and `stage`, the file
-   is the agent's, with that front matter rewritten. If anything else waits there, the whole file stays byte for
-   byte, and what the agent added to the approved lessons follows it in one block
-   under `# From another run`, each piece after the heading it was under and, in a
-   list, its parent, with up to ten lines around it where that keeps it whole. So a lesson
-   the agent reworded is there twice, and one it took out stays, until the
-   person who reviews the branch takes the old one out; the log says so. With
-   nothing added it is `push_failed`, `rejected`. A block that is there already
-   counts as `pushed`. A review branch that is behind the docs branch stays
-   behind: merge it with a merge commit. When the branch moves meanwhile, all this
-   is done again on the new tip, up to 3 times.
+   is the agent's, with that front matter rewritten. If anything else waits there, the
+   whole file stays byte for byte, and one block follows it under
+   `# From another run`: every section of the agent's file that isn't word for
+   word in the approved one, whole. A section starts at a `#` or `##` heading,
+   and a `#` section brings the `##` ones under it; what is before the first
+   heading is one section. So a lesson the agent reworded is there twice, and one
+   it took out stays, until the person who reviews the branch takes the old one
+   out; the log says so. With nothing added it is `push_failed`, `rejected`. A
+   block that is there already counts as `pushed`. A review branch that is behind
+   the docs branch stays behind: merge it with a merge commit. When the branch
+   moves meanwhile, all this is done again on the new tip, up to 3 times.
    A file that would hold more than the 32 KiB a run reads is not pushed
    (`push_failed`, `rejected`), unless the change makes it shorter: a full
    review branch takes no more lessons for the stage until a person merges or

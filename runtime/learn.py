@@ -26,8 +26,6 @@ and against the agent's leftovers, not a boundary: git and gh run from the
 system's own directories, with git configuration this step writes, and every
 checkout's .git/config is put back before the step's own git commands run.
 """
-import collections
-import difflib
 import json
 import os
 from pathlib import Path
@@ -61,12 +59,7 @@ STEP_SECONDS = 590
 # Of that, the code half leaves this much for the lessons, which come after it.
 LESSONS_SECONDS = 40
 LESSONS_PUSH_TRIES = 4  # the first push and up to 3 retries, each on the remote branch as it is then
-HEADING = re.compile(r'#{1,6}[ \t]')
 BLOCK_HEADING = '# From another run'
-DIFF_MAX = 100_000  # pairs of equal lines that aren't blank: past it, all between the first and the last change is taken as added
-LIST_ITEM = re.compile(r'\s*([-*+]|\d+[.)])\s')
-NEAR_LINES = 10  # how far a piece of the agent's text may grow, and how close two are to be one
-PARENT_LINES = 100
 LESSONS_FILE_MAX_BYTES = 128 * 1024  # a longer file is refused unread; a run reads workload.LESSONS_MAX_BYTES of it
 PROMPT_MAX_BYTES = 64 * 1024
 PR_BODY_MAX_BYTES = 8 * 1024
@@ -427,80 +420,34 @@ def only_in(text, other):
     return not all(line in rest for line in lines(text) if line.strip())
 
 
+def sections(text):
+    """The text cut at its `#` and `##` headings: (1 or 2, or 0 before the first, the section)."""
+    found = [(0, [])]
+    for line in lines(text):
+        heading = re.match(r'(##?)\s', line)
+        if heading:
+            found.append((len(heading[1]), []))
+        found[-1][1].append(line)
+    return [(level, ''.join(part).strip('\n')) for level, part in found]
+
+
 def block_of(approved, changed):
     """What the agent added to the approved lessons, as one block under a heading of its own, or ''.
 
-    Every piece is copied from the agent's text as it is, a few lines too many rather than too few.
-    The lines above it that say what it is about, the heading and in a list the parent, are repeated
-    as labels: where one is a wrong guess, nothing but the label is wrong.
+    Every section of the agent's text that isn't word for word in the approved one, whole: a diff
+    by lines takes lines of a new lesson for the same lines of an old one, and leaves them out.
+    Deeper headings are part of their section, and a `#` section brings the `##` ones under it.
     """
     if not only_in(changed, approved):
         return ''
-    old, new = lines(approved), lines(changed)
-    start = len(os.path.commonprefix([old, new]))
-    end = len(os.path.commonprefix([old[start:][::-1], new[start:][::-1]]))
-    old, last = old[start:len(old) - end], len(new) - end
-    found = [(start, last)]
-    counts = collections.Counter(old), collections.Counter(new[start:last])
-    if sum(count * counts[1][line] for line, count in counts[0].items() if line.strip()) <= DIFF_MAX:
-        codes = difflib.SequenceMatcher(lambda line: not line.strip(), old, new[start:last], autojunk=False).get_opcodes()
-        found = [(start + a, start + b) for tag, _, _, a, b in codes if tag in ('insert', 'replace')]
-    # A diff can take a line of a new lesson for the same line of an old one. It is then next to the
-    # piece in the agent's text. With nothing taken out, the old one is there as well, so a line that
-    # is there once is certain. Otherwise any line could be one of them, up to the next lesson.
-    times, removed = collections.Counter(new), only_in(approved, changed)
-
-    def unsure(line):
-        return not line.strip() or times[line] > 1 or removed and not HEADING.match(line)
-
-    pieces = []
-    for a, b in found:
-        first = next((line for line in new[a:b] if line.strip()), '')
-        low, high = max(0, a - NEAR_LINES), min(len(new), b + NEAR_LINES)
-        while a > low and unsure(new[a - 1]) and not (HEADING.match(first) and times[first] == 1):
-            a -= 1
-        while b < high and unsure(new[b]):
-            b += 1
-        while pieces and a - pieces[-1][1] <= NEAR_LINES:
-            a = min(a, pieces.pop()[0])
-        pieces.append((a, b))
-    heads = [None]  # for each line, the last heading before it
-    for i, line in enumerate(new):
-        heads.append(i if HEADING.match(line) else heads[-1])
-    block, done = [BLOCK_HEADING], 0
-    for a, b in pieces:
-        while a < b and not new[a].strip():
-            a += 1
-        if a == b:
-            continue
-        labels = []
-        if heads[a + 1] != a:
-            if heads[a] is not None and heads[a] != (heads[done] if done else None) and new[heads[a]].strip() != BLOCK_HEADING:
-                block.append(new[heads[a]].rstrip('\n'))
-            labels = parents(new, a, done)
-        block.append(''.join(labels + new[a:b]).rstrip('\n'))
-        done = b
-    return '\n\n'.join(block) + '\n'
-
-
-def parents(new, at, stop):
-    """The lines just above that the line `at` belongs to: less indented, or what introduces the list."""
-    def indent(line):
-        return len(line) - len(line.lstrip())
-
-    found, depth, listed = [], indent(new[at]), LIST_ITEM.match(new[at])
-    for line in reversed(new[max(stop, at - PARENT_LINES):at]):
-        if HEADING.match(line) or not line.strip() and not listed:
-            break
-        if not line.strip():
-            continue
-        intro = not LIST_ITEM.match(line) and (listed or line.rstrip().endswith(':'))
-        if indent(line) < depth or intro and indent(line) == depth:
-            found.insert(0, line)
-            depth = indent(line)
-            if intro:
-                break
-    return found
+    had, block, under = {part for _, part in sections(approved)} | {''}, [BLOCK_HEADING], False
+    for level, part in sections(changed):
+        new = part not in had
+        if level == 1:
+            under = new
+        if new or under and level == 2:
+            block.append(part)
+    return '\n\n'.join(block) + '\n' if len(block) > 1 else ''
 
 
 def with_block(waiting, block):
