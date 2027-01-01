@@ -43,11 +43,11 @@ test("every action is pinned to a full commit SHA and no checkout keeps credenti
   expect(persist).toHaveLength(checkouts.length);
 });
 
-test("build-smoke loads both images into the daemon and hands exactly those tags to smoke.sh", async () => {
+test("build-smoke loads every image into the daemon and hands exactly those tags to smoke.sh", async () => {
   const job = (await jobs())["build-smoke"];
   expect(job?.permissions).toEqual({ contents: "read" });
   expect(job?.steps.some((s) => s.with?.driver === "docker")).toBe(true);
-  const [base, claude] = builds(job as Job);
+  const [base, claude, ...others] = builds(job as Job);
   expect(base?.with?.push).toBe(false);
   expect(base?.with?.load).toBe(true);
   expect(claude?.with?.push).toBe(false);
@@ -57,8 +57,20 @@ test("build-smoke loads both images into the daemon and hands exactly those tags
   expect(String(claude?.with?.["build-args"]).trim()).toBe(
     `BASE_IMAGE=${baseTag}`,
   );
+  expect(others).toHaveLength(2);
+  for (const [i, name] of ["opencode", "goose"].entries()) {
+    const step = others[i];
+    expect(step?.with?.file).toBe(`${name}/Dockerfile`);
+    expect(step?.with?.push).toBe(false);
+    expect(step?.with?.load).toBe(true);
+    expect(String(step?.with?.["build-args"]).trim()).toBe(
+      `BASE_IMAGE=${baseTag}`,
+    );
+  }
   const smoke = job?.steps.find((s) => s.run?.includes("smoke.sh"));
-  expect(smoke?.run?.trim()).toBe(`./smoke.sh ${baseTag} ${claudeTag}`);
+  expect(smoke?.run?.trim()).toBe(
+    `./smoke.sh ${baseTag} ${claudeTag} ${others.map((o) => o.with?.tags).join(" ")}`,
+  );
   expect(JSON.stringify(job)).not.toContain("login-action");
 });
 
@@ -86,6 +98,20 @@ test("publish runs only on release tags, after check and build-smoke, and pins t
   expect(String(claude?.with?.["build-args"]).trim()).toBe(
     "BASE_IMAGE=${{ env.IMAGE }}@${{ steps.base.outputs.digest }}",
   );
+  for (const name of ["opencode", "goose"]) {
+    const step = builds(job as Job).find(
+      (s) => s.with?.file === `${name}/Dockerfile`,
+    );
+    expect(step?.with?.push).toBe(true);
+    expect(step?.with?.platforms).toBe("linux/amd64,linux/arm64");
+    expect(String(step?.with?.tags).trim().split("\n")).toEqual([
+      `\${{ env.IMAGE }}:${name}`,
+      `\${{ env.IMAGE }}:${name}-\${{ github.ref_name }}`,
+    ]);
+    expect(String(step?.with?.["build-args"]).trim()).toBe(
+      "BASE_IMAGE=${{ env.IMAGE }}@${{ steps.base.outputs.digest }}",
+    );
+  }
   const login = job?.steps.find((s) =>
     s.uses?.startsWith("docker/login-action@"),
   );

@@ -91,6 +91,14 @@ class FeatureLabelTests(unittest.TestCase):
         self.assertEqual(self.features('claude/Dockerfile'),
                          [*base, 'stream-output', 'questions', 'workflow-outcome', 'workflow-learn'])
 
+    def test_the_opencode_and_goose_layers_add_workflow_outcome_and_ship_the_shared_roles(self):
+        base = self.features('Dockerfile')
+        for name in ('opencode', 'goose'):
+            path = f'{name}/Dockerfile'
+            self.assertEqual(self.features(path), [*base, 'workflow-outcome'])
+            self.assertIn('COPY roles/ /usr/local/lib/hatchward/roles/\n', (MODULE.parents[1] / path).read_text())
+        self.assertIn('!roles/\n', (MODULE.parents[1] / '.dockerignore').read_text())
+
     def test_the_base_declares_contract_4_and_ships_no_command_at_a_contract_3_path(self):
         text = (MODULE.parents[1] / 'Dockerfile').read_text()
         self.assertEqual(re.search(r'org\.hatchward\.agent\.contract="([^"]*)"', text).group(1), '4')

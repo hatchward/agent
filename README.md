@@ -13,17 +13,21 @@ workspace is either cloned fresh or used exactly as provided.
 |---|---|---|
 | `ghcr.io/hatchward/agent:base` | `Dockerfile` | Debian trixie, git + git-lfs, gh, jq, tini, the egress firewall, a uid-1000 `agent` user, mise |
 | `ghcr.io/hatchward/agent:claude` | `claude/Dockerfile` | Claude Code CLI (pinned), riprap (pinned, as a plugin, with three managed guardrail hooks), the workflow role texts, the `agent/claude` CMD, and `agent/learn` for the [learn step](docs/portable-runtime.md#learn-step-workflow-learn) |
+| `ghcr.io/hatchward/agent:opencode` | `opencode/Dockerfile` | OpenCode CLI (pinned) and the `agent/opencode` CMD |
+| `ghcr.io/hatchward/agent:goose` | `goose/Dockerfile` | Goose CLI (pinned) and the `agent/goose` CMD |
 
 Versions will be release tags: `:base-vX.Y.Z` and `:claude-vX.Y.Z` immutable, `:base`
 and `:claude` moving; project configuration must pin a versioned tag. **Nothing publishes
 these images until the first release tag.** `ci.yml` builds and smoke-tests every push; a
-`v*` tag publishes both images with the workflow's own `GITHUB_TOKEN`. To build locally
-(the Claude layer's `BASE_IMAGE` defaults to the tag this recipe produces):
+`v*` tag publishes the images with the workflow's own `GITHUB_TOKEN`. To build locally
+(each CLI layer's `BASE_IMAGE` defaults to the tag this recipe produces):
 
 ```bash
 docker build -t agent:base .
 docker build -f claude/Dockerfile -t agent:claude .
-./smoke.sh agent:base agent:claude
+docker build -f opencode/Dockerfile -t agent:opencode .
+docker build -f goose/Dockerfile -t agent:goose .
+./smoke.sh agent:base agent:claude agent:opencode agent:goose
 ```
 
 `smoke.sh` needs a Docker daemon and `python3` on the host (for a throwaway listener and,
@@ -152,6 +156,29 @@ interpretation.
 
 Services the script depends on, such as Postgres, are the derived image's job to start
 before this entrypoint runs.
+
+## OpenCode and Goose
+
+`:opencode` and `:goose` launch like `:claude`, with the same flags, secrets and
+workspace modes. What differs:
+
+| | `:opencode` | `:goose` |
+|---|---|---|
+| Model (`AGENT_MODEL` or the manifest's) | `provider/model`; unset: OpenCode's default | `provider/model`, split at the first slash. With `GOOSE_PROVIDER` set, the model name is passed whole. Provider and model are required |
+| Keys (+ `_FILE`) | any of `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` | the same |
+| `AGENT_OUTPUT_FORMAT` | `json` (default, an event stream) or `text` | `json` (default), `stream-json` or `text` |
+| `AGENT_MAX_TURNS` | not supported | default 200 |
+
+Every configured key is exported into the CLI's process. The firewall allows those
+three providers; for another, add its host with `AGENT_ALLOW_DOMAINS`, its key name
+to `AGENT_STAGE_VARS`, and note that the CMD still requires one of the three keys.
+Goose also reaches `models.dev` for its model catalog.
+
+Both declare `workflow-outcome`, so they can work a workflow stage, with role
+texts from `roles/` that need no riprap. They have none of the Claude layer's
+guardrail hooks, so protect your branches on the forge. They don't declare
+`stream-output`, `questions` or `workflow-learn`, and the portable runtime
+doesn't accept OpenAI or OpenRouter keys as credentials yet.
 
 ## Proxy mode (contract 2)
 
@@ -285,5 +312,5 @@ The tag is the version. `bin/release` refuses unless the version moves forward p
 newest remote tag, the commit is on `main` (the live tip by default), CI's `check` and
 `build-smoke` succeeded on that commit, `.github/releases/v<version>.md` and a matching
 `CHANGELOG.md` entry exist in that commit's tree, and the tag does not exist yet. The
-publish job then pushes `:base`, `:claude`, `:base-v<version>`, `:claude-v<version>` and
+publish job then pushes `:base`, `:claude`, `:opencode`, `:goose` and their `-v<version>` pins, and
 creates the GitHub release from the notes file.
