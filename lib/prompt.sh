@@ -137,6 +137,24 @@ agent_render_finish() {
   manifest="$(agent_manifest_file)"
   [ -s "$manifest" ] || return 0
   jq -e '.workflow | objects' "$manifest" >/dev/null 2>&1 || return 0
+  # A CMD whose CLI runs no commands (agent/aider) names the file it reads the
+  # outcome from, and does the branch, pull request and report itself.
+  if [ -n "${AGENT_FINISH_FILE:-}" ]; then
+    jq -r --arg file "$AGENT_FINISH_FILE" '
+      def oneline: tostring | gsub("[\\r\\n\\t]+"; " ");
+      .workflow as $w
+      | "",
+        "## How to finish",
+        "",
+        "- You cannot run commands, whatever is said above about running them. Only edit files: when you stop, your changes are committed and pushed to the branch `\($w.branch | oneline)` and a pull request is opened for them.",
+        "- Write the file `\($file)` at the root of the repository. Its first line is exactly the name of one of the outcomes below, the one whose description fits your result, and the lines after it say what you did in a few sentences.",
+        "",
+        ($w.outcomes[] | "  - `\(.name | oneline)`" + (if .description then ": \(.description | oneline)" else "" end)),
+        "",
+        "- A run that ends without that file counts as failed and is retried."
+    ' "$manifest"
+    return 0
+  fi
   jq -r '
     def oneline: tostring | gsub("[\\r\\n\\t]+"; " ");
     .workflow as $w
@@ -307,10 +325,13 @@ agent_require_proxy_or_secret() {
 
 # agent_export_provider_keys — for a CLI that talks to more than one model
 # provider: export every provider key that is configured, for the exec'd CLI
-# only. Returns 1 when there is none, 2 when a proxy sentinel is refused.
+# only. Takes the env names to look for; none means the three providers the
+# multi-provider CLIs share. Returns 1 when there is none, 2 when a proxy
+# sentinel is refused.
 agent_export_provider_keys() {
   local name value status found=1
-  for name in ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY; do
+  [ "$#" -gt 0 ] || set -- ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY
+  for name in "$@"; do
     status=0
     value="$(agent_require_proxy_or_secret "$name")" || status=$?
     case "$status" in

@@ -15,6 +15,10 @@ workspace is either cloned fresh or used exactly as provided.
 | `ghcr.io/hatchward/agent:claude` | `claude/Dockerfile` | Claude Code CLI (pinned), riprap (pinned, as a plugin, with three managed guardrail hooks), the workflow role texts, the `agent/claude` CMD, and `agent/learn` for the [learn step](docs/portable-runtime.md#learn-step-workflow-learn) |
 | `ghcr.io/hatchward/agent:opencode` | `opencode/Dockerfile` | OpenCode CLI (pinned) and the `agent/opencode` CMD |
 | `ghcr.io/hatchward/agent:goose` | `goose/Dockerfile` | Goose CLI (pinned) and the `agent/goose` CMD |
+| `ghcr.io/hatchward/agent:codex` | `codex/Dockerfile` | Codex CLI (pinned) and the `agent/codex` CMD |
+| `ghcr.io/hatchward/agent:grok` | `grok/Dockerfile` | Grok CLI (pinned) and the `agent/grok` CMD |
+| `ghcr.io/hatchward/agent:gemini` | `gemini/Dockerfile` | Gemini CLI (pinned, with its own Node) and the `agent/gemini` CMD |
+| `ghcr.io/hatchward/agent:aider` | `aider/Dockerfile` | Aider (pinned with its dependencies) and the `agent/aider` CMD |
 
 Versions will be release tags: `:base-vX.Y.Z` and `:claude-vX.Y.Z` immutable, `:base`
 and `:claude` moving; project configuration must pin a versioned tag. **Nothing publishes
@@ -27,7 +31,12 @@ docker build -t agent:base .
 docker build -f claude/Dockerfile -t agent:claude .
 docker build -f opencode/Dockerfile -t agent:opencode .
 docker build -f goose/Dockerfile -t agent:goose .
-./smoke.sh agent:base agent:claude agent:opencode agent:goose
+docker build -f codex/Dockerfile -t agent:codex .
+docker build -f grok/Dockerfile -t agent:grok .
+docker build -f gemini/Dockerfile -t agent:gemini .
+docker build -f aider/Dockerfile -t agent:aider .
+./smoke.sh agent:base agent:claude agent:opencode agent:goose \
+  agent:codex agent:grok agent:gemini agent:aider
 ```
 
 `smoke.sh` needs a Docker daemon and `python3` on the host (for a throwaway listener and,
@@ -180,6 +189,30 @@ guardrail hooks, so protect your branches on the forge. They don't declare
 `stream-output`, `questions` or `workflow-learn`, and the portable runtime
 doesn't accept OpenAI or OpenRouter keys as credentials yet.
 
+## Codex, Grok, Gemini CLI and Aider
+
+These launch like `:claude` too. Each of the first three talks to its maker's
+models only, and refuses a model with another provider's prefix:
+
+| | `:codex` | `:grok` | `:gemini` |
+|---|---|---|---|
+| Key (+ `_FILE`) | `OPENAI_API_KEY` | `XAI_API_KEY` | `GEMINI_API_KEY` |
+| `AGENT_OUTPUT_FORMAT` | `json` (default) or `text` | `json` (default), `stream-json` or `text` | `json` (default), `stream-json` or `text` |
+| `AGENT_MAX_TURNS` | not supported | default 200 | not supported |
+
+`:aider` takes the same three keys as `:opencode`, and `AGENT_MODEL` in Aider's own
+`provider/model` form. Its output is plain text. Aider edits files and runs no
+commands of its own, so:
+
+- On a workflow stage the CMD checks out the stage's branch, and after Aider stops
+  it commits the changes, pushes, opens the pull request and reports the outcome
+  Aider wrote to `.hatchward-outcome`. A run without a listed outcome fails.
+- It cannot run tests, read a pull request with `gh` or use anything else from a
+  shell. It suits stages that write code more than review or release.
+
+All four declare `workflow-outcome`, have none of the Claude layer's guardrail
+hooks, and don't declare `stream-output`, `questions` or `workflow-learn`.
+
 ## Proxy mode (contract 2)
 
 `AGENT_PROXY_URL` set replaces the domain allowlist with a single trusted egress path: a
@@ -312,5 +345,5 @@ The tag is the version. `bin/release` refuses unless the version moves forward p
 newest remote tag, the commit is on `main` (the live tip by default), CI's `check` and
 `build-smoke` succeeded on that commit, `.github/releases/v<version>.md` and a matching
 `CHANGELOG.md` entry exist in that commit's tree, and the tag does not exist yet. The
-publish job then pushes `:base`, `:claude`, `:opencode`, `:goose` and their `-v<version>` pins, and
+publish job then pushes `:base`, `:claude`, one tag per other harness and their `-v<version>` pins, and
 creates the GitHub release from the notes file.

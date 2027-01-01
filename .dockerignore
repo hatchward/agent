@@ -14,4 +14,8 @@
 !runtime/
 !opencode/
 !goose/
+!codex/
+!grok/
+!gemini/
+!aider/
 !roles/

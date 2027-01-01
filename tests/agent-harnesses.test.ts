@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { calls, makeFakeBin, runScript } from "./lib/fakes";
 
-// The OpenCode and Goose layers' CMD scripts.
+// The CMD scripts of the harness layers other than Claude's.
 const libDir = join(import.meta.dir, "../lib");
 const cleanups: (() => Promise<void>)[] = [];
 
@@ -12,7 +12,9 @@ afterEach(async () => {
   await Promise.all(cleanups.splice(0).map((c) => c()));
 });
 
-async function fixture(name: "opencode" | "goose") {
+async function fixture(
+  name: "opencode" | "goose" | "codex" | "grok" | "gemini",
+) {
   const fake = await makeFakeBin([name], {
     [name]: `cat > "$FAKE_LOG/stdin"`,
   });
@@ -196,5 +198,141 @@ describe("agent/goose arguments", () => {
       expect(r.stderr).toContain("agent/goose:");
     }
     expect(await f.launches()).toHaveLength(0);
+  });
+});
+
+const SINGLE = [
+  { name: "codex", env: "OPENAI_API_KEY", model: "openai/some-model" },
+  { name: "grok", env: "XAI_API_KEY", model: "xai/some-model" },
+  { name: "gemini", env: "GEMINI_API_KEY", model: "google/some-model" },
+] as const;
+
+for (const { name, env, model } of SINGLE) {
+  describe(`agent/${name}`, () => {
+    const start = async (extra: Record<string, string> = {}) => {
+      const f = await fixture(name);
+      const r = await f.run({
+        [`${env}_FILE`]: f.key,
+        AGENT_MODEL: model,
+        ...extra,
+      });
+      return { f, r, call: (await f.launches())[0] };
+    };
+
+    test("keeps the prompt and the key out of argv, and strips its provider prefix", async () => {
+      const { r, call } = await start();
+      expect(r.code).toBe(0);
+      expect(call?.env[env]).toBe("sk-sentinel");
+      expect(call?.argv).toContain("some-model");
+      expect(call?.argv.join("\n")).not.toContain("sentinel");
+      expect(call?.argv.join("\n")).not.toContain("Do the thing");
+      expect(r.stdout + r.stderr).not.toContain("sentinel");
+    });
+
+    test("refuses to start without its own key", async () => {
+      const { f, r } = await start({ [`${env}_FILE`]: "" });
+      expect(r.code).toBe(2);
+      expect(r.stderr).toContain(`agent/${name}: no model credential`);
+      expect(await f.launches()).toHaveLength(0);
+    });
+
+    test("refuses another provider's model and an unknown output format", async () => {
+      for (const extra of <Record<string, string>[]>[
+        { AGENT_MODEL: "anthropic/some-model" },
+        { AGENT_OUTPUT_FORMAT: "xml" },
+      ]) {
+        const { f, r } = await start(extra);
+        expect(r.code).toBe(2);
+        expect(await f.launches()).toHaveLength(0);
+      }
+    });
+  });
+}
+
+test("agent/codex runs exec unattended, reads stdin and uses CODEX_API_KEY", async () => {
+  const f = await fixture("codex");
+  await f.run({ OPENAI_API_KEY: "a", AGENT_MODEL: "" });
+  const [call] = await f.launches();
+  expect(call?.argv[0]).toBe("exec");
+  expect(call?.argv).toContain("--dangerously-bypass-approvals-and-sandbox");
+  expect(call?.argv.slice(-1)).toEqual(["-"]);
+  expect(call?.env.CODEX_API_KEY).toBe("a");
+  expect(await f.stdin()).toStartWith("Do the thing\n");
+});
+
+describe("agent/aider", () => {
+  const workflow = {
+    workflow: {
+      stageName: "Build",
+      role: "developer",
+      branch: "hatchward/task-1",
+      outcomes: [{ name: "done", description: "The work is finished." }],
+    },
+  };
+
+  async function stage(aiderScript: string) {
+    const fake = await makeFakeBin(["aider", "git", "gh", "outcome"], {
+      aider: aiderScript,
+      git: `case "$1 $2" in
+  "rev-parse --git-path") echo "$AGENT_RUN_DIR/exclude" ;;
+  "rev-parse --verify") if [ -e "$FAKE_LOG/committed" ]; then echo two; else echo one; fi ;;
+  "diff --cached") exit 1 ;;
+  "commit --quiet") : > "$FAKE_LOG/committed" ;;
+  "ls-remote --exit-code") exit 2 ;;
+  "log -1") echo "Build: changes by Aider" ;;
+esac`,
+      gh: `[ "$2" != create ] || echo https://github.com/acme/shop/pull/1`,
+      outcome: "",
+    });
+    const work = await mkdtemp(join(tmpdir(), "hatchward-agent-aider-"));
+    cleanups.push(() => rm(fake.root, { force: true, recursive: true }));
+    cleanups.push(() => rm(work, { force: true, recursive: true }));
+    const workspace = join(work, "workspace");
+    await mkdir(join(workspace, ".git"), { recursive: true });
+    await Bun.write(join(work, "run/manifest.json"), JSON.stringify(workflow));
+    const r = await runScript(
+      join(import.meta.dir, "../aider/agent/aider.sh"),
+      fake,
+      {
+        AGENT_LIB_DIR: libDir,
+        AGENT_WORKSPACE: workspace,
+        AGENT_RUN_DIR: join(work, "run"),
+        AGENT_PROMPT: "Do the thing",
+        OPENAI_API_KEY: "a",
+        AGENT_OUTCOME_BIN: join(fake.dir, "outcome"),
+      },
+    );
+    return { r, fake };
+  }
+
+  test("pushes, opens the pull request and reports the outcome Aider wrote", async () => {
+    const { r, fake } = await stage(
+      `printf 'done\\nAdded the thing.\\n' > .hatchward-outcome`,
+    );
+    expect(r.code).toBe(0);
+    const git = (await calls(fake, "git")).map((c) => c.argv.join(" "));
+    expect(git).toContain(
+      "push --quiet origin HEAD:refs/heads/hatchward/task-1",
+    );
+    const [report] = await calls(fake, "outcome");
+    expect(report?.argv).toEqual([
+      "done",
+      "--summary",
+      "Added the thing.",
+      "--pr",
+      "https://github.com/acme/shop/pull/1",
+    ]);
+  });
+
+  test("fails without an outcome, with one the stage lacks, or on a provider error", async () => {
+    for (const script of [
+      "true",
+      "printf 'shipped\\n' > .hatchward-outcome",
+      "echo 'litellm.AuthenticationError: bad key'; printf 'done\\n' > .hatchward-outcome",
+    ]) {
+      const { r, fake } = await stage(script);
+      expect(r.code).toBe(1);
+      expect(await calls(fake, "outcome")).toHaveLength(0);
+    }
   });
 });

@@ -3,7 +3,8 @@ name: CI
 # Every push and pull request: lint the shell, run the fake-driven tests,
 # build the images on amd64 under the plain docker driver and run smoke.sh
 # against them. Release tags additionally publish multi-arch images to
-# ghcr.io/hatchward/agent as :base, :claude, :opencode, :goose and the same with -<tag>,
+# ghcr.io/hatchward/agent as :base, :claude and one tag per other
+# harness, and the same with -<tag>,
 # pushed with the workflow's own GITHUB_TOKEN, then create the GitHub release
 # from .github/releases/<tag>.md. bin/release is the way to cut a tag: it checks
 # the version, the commit, CI and the notes before pushing.
@@ -41,7 +42,7 @@ jobs:
 
   build-smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -98,14 +99,58 @@ jobs:
           build-args: |
             BASE_IMAGE=agent:base-ci
 
+      - name: Build the Codex CLI image on top of it
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: codex/Dockerfile
+          push: false
+          load: true
+          tags: agent:codex-ci
+          build-args: |
+            BASE_IMAGE=agent:base-ci
+
+      - name: Build the Grok CLI image on top of it
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: grok/Dockerfile
+          push: false
+          load: true
+          tags: agent:grok-ci
+          build-args: |
+            BASE_IMAGE=agent:base-ci
+
+      - name: Build the Gemini CLI image on top of it
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: gemini/Dockerfile
+          push: false
+          load: true
+          tags: agent:gemini-ci
+          build-args: |
+            BASE_IMAGE=agent:base-ci
+
+      - name: Build the Aider image on top of it
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: aider/Dockerfile
+          push: false
+          load: true
+          tags: agent:aider-ci
+          build-args: |
+            BASE_IMAGE=agent:base-ci
+
       - name: Smoke test the images
-        run: ./smoke.sh agent:base-ci agent:claude-ci agent:opencode-ci agent:goose-ci
+        run: ./smoke.sh agent:base-ci agent:claude-ci agent:opencode-ci agent:goose-ci agent:codex-ci agent:grok-ci agent:gemini-ci agent:aider-ci
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [check, build-smoke]
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     permissions:
       contents: write
       packages: write
@@ -183,6 +228,66 @@ jobs:
             BASE_IMAGE=${{ env.IMAGE }}@${{ steps.base.outputs.digest }}
           cache-from: type=registry,ref=${{ env.IMAGE }}:cache-goose
           cache-to: type=registry,ref=${{ env.IMAGE }}:cache-goose,mode=max
+
+      - name: Publish the Codex CLI image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: codex/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:codex
+            ${{ env.IMAGE }}:codex-${{ github.ref_name }}
+          build-args: |
+            BASE_IMAGE=${{ env.IMAGE }}@${{ steps.base.outputs.digest }}
+          cache-from: type=registry,ref=${{ env.IMAGE }}:cache-codex
+          cache-to: type=registry,ref=${{ env.IMAGE }}:cache-codex,mode=max
+
+      - name: Publish the Grok CLI image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: grok/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:grok
+            ${{ env.IMAGE }}:grok-${{ github.ref_name }}
+          build-args: |
+            BASE_IMAGE=${{ env.IMAGE }}@${{ steps.base.outputs.digest }}
+          cache-from: type=registry,ref=${{ env.IMAGE }}:cache-grok
+          cache-to: type=registry,ref=${{ env.IMAGE }}:cache-grok,mode=max
+
+      - name: Publish the Gemini CLI image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: gemini/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:gemini
+            ${{ env.IMAGE }}:gemini-${{ github.ref_name }}
+          build-args: |
+            BASE_IMAGE=${{ env.IMAGE }}@${{ steps.base.outputs.digest }}
+          cache-from: type=registry,ref=${{ env.IMAGE }}:cache-gemini
+          cache-to: type=registry,ref=${{ env.IMAGE }}:cache-gemini,mode=max
+
+      - name: Publish the Aider image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: aider/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:aider
+            ${{ env.IMAGE }}:aider-${{ github.ref_name }}
+          build-args: |
+            BASE_IMAGE=${{ env.IMAGE }}@${{ steps.base.outputs.digest }}
+          cache-from: type=registry,ref=${{ env.IMAGE }}:cache-aider
+          cache-to: type=registry,ref=${{ env.IMAGE }}:cache-aider,mode=max
 
       # The GitHub release carries the notes bin/release checked for; the images
       # above are the artifacts, so nothing is uploaded here.
