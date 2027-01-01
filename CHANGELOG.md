@@ -7,6 +7,12 @@ All notable changes to the agent images are documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+- `ghcr.io/hatchward/agent:opencode` (OpenCode 2.7.0) and `:goose` (Goose 1.64.0), each
+  with a headless CMD that takes `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or
+  `OPENROUTER_API_KEY`. Both declare `workflow-outcome`, with role texts that need no
+  riprap.
+
 ### Security
 - Learn: nothing on the vault's `hatchward/lessons` branch, which any run can write and nobody
   has approved, reaches the learn agent any more. It gets the approved lessons file alone, and
