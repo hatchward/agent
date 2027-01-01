@@ -597,7 +597,7 @@ printf 'stray\\n' > "$(dirname "$HATCHWARD_LESSONS_FILE")/other.md"
 
     def meanwhile(self, change):
         """Agent actions that add a lesson while another learn step pushes `change` to hatchward/lessons."""
-        other = self.f.root / 'other-vault'
+        other = Path(tempfile.mkdtemp(prefix='other-', dir=self.f.root)) / 'vault'
         return f'''
 printf "Second.\\n" >> "$HATCHWARD_LESSONS_FILE"
 GIT_CONFIG_GLOBAL={self.f.root}/home/.gitconfig git clone -q -b hatchward/lessons {self.f.vault} {other}
@@ -742,6 +742,7 @@ printf "Lesson.\\n" > "$HATCHWARD_LESSONS_FILE"
                 code, result = self.learn(argv(docs_repo=name), actions=self.meanwhile('printf y > y'))
                 self.assertEqual(result['docs'], {'state': 'pushed'}, self.stderr)
                 self.assertIn('Second.', self.f.show(self.f.vault, f'hatchward/lessons:{LESSONS}'))
+                self.assertEqual(self.f.show(self.f.vault, 'hatchward/lessons:y'), 'y')  # it was contested
 
     def test_lessons_past_what_a_run_reads_are_not_reported_as_pushed(self):
         most = module.workload.LESSONS_MAX_BYTES
