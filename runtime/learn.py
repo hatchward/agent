@@ -432,14 +432,6 @@ def block_of(approved, changed):
     return BLOCK_HEADING + ('\n' if text.startswith('\n') else '\n\n') + text, whole
 
 
-def waits_already(body, approved, block):
-    """Whether the block is the end of what waits, as after a retry, and not of what was approved.
-
-    Anywhere else it may be old approved text, or the start of a longer block that says something else.
-    """
-    return f'\n{body}'.endswith(f'\n{block}') and not f'\n{approved}'.endswith(f'\n{block}')
-
-
 def with_block(waiting, block):
     """The waiting file, byte for byte, then the block."""
     return waiting + (b'' if waiting.endswith(b'\n') else b'\n') + b'\n' + block.encode()
@@ -615,8 +607,8 @@ def finish_docs(git, approved, args):
                 content = (head + changed).encode()
             elif not changed.strip() and body != changed:
                 raise Refused('the agent left no lessons, and nothing is taken out while other changes wait')
-            elif body == changed or waits_already(body, approved, block):
-                print('hatchward/learn: lessons: the same change waits for review already', file=sys.stderr)
+            elif body == changed:
+                print('hatchward/learn: lessons: the same lessons wait for review already', file=sys.stderr)
                 return {'state': 'pushed'}
             else:
                 content, repeats = with_block(waiting, block), bool(whole and approved)
@@ -628,7 +620,7 @@ def finish_docs(git, approved, args):
             commit = vault.commit(content, message)
             pushed = vault.push(commit)
             reason = None if pushed.returncode == 0 else workload.failure_class(pushed.stderr)
-            if reason not in (None, 'rejected') and vault.fetch(LESSONS_BRANCH) is None and vault.tip == commit:
+            if reason is not None and vault.fetch(LESSONS_BRANCH) is None and vault.tip == commit:
                 reason = None  # only the answer was lost
             if reason is None:
                 if repeats:

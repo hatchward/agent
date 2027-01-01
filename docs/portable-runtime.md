@@ -359,16 +359,15 @@ a learn step only to an image that declares the feature.
    so most of them are there twice, and ones it reworded or took out stay
    above, until the person who reviews the branch sorts that out; the log says
    so. The agent's own front matter is left out, and a change to it is logged.
-   When what waits ends with that block already, and the approved lessons
-   don't, or is exactly the agent's lessons, nothing is added and it counts as
-   `pushed`; an agent that left an empty file while others wait is
-   `push_failed`, `rejected`, and one that deleted it `unchanged`. A review
-   branch that is behind the docs branch stays behind: merge it with a merge
-   commit. When the branch moves meanwhile, all this is done again on the new
-   tip, up to 3 times. A file that would hold more than the 32 KiB a run reads
-   is not pushed (`push_failed`, `rejected`), unless the change makes it
-   shorter: a full review branch takes no more lessons for the stage until a
-   person merges or trims it.
+   When what waits is exactly the agent's lessons, nothing is added and it
+   counts as `pushed`. Any other retry adds its block again. An agent that left
+   an empty file while others wait is `push_failed`, `rejected`, and one that
+   deleted it `unchanged`. A review branch that is behind the docs branch stays
+   behind: merge it with a merge commit. When the branch moves meanwhile, all
+   this is done again on the new tip, up to 3 times. A file that would hold
+   more than the 32 KiB a run reads is not pushed (`push_failed`, `rejected`),
+   unless the change makes it shorter: a full review branch takes no more
+   lessons for the stage until a person merges or trims it.
 8. **The result.** `result.json` (at most 4 KiB) holds `code.state`
    (`pr_opened`, `unchanged`, `fetch_failed`, `push_failed`, `pr_failed` or
    `skipped`, with `pullRequestUrl`, `branch` and `droppedPaths` where they

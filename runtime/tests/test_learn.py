@@ -766,24 +766,20 @@ printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"
         self.assertEqual(self.joined('A\n', waiting, 'A\n## N\nn\n## M\nm\n'),
                          ({'state': 'pushed'}, waiting + b'\n# From another run\n\n## N\nn\n## M\nm\n'))
 
-    def test_a_change_that_waits_already_is_not_added_again_and_is_no_failure(self):
-        for waiting in (b'A\nW\n\n# From another run\n\nA\nNew.\n', b'A\r\nW\n\n# From another run\r\n\nA\nNew.', b'A\nNew.\n'):
-            with self.subTest(waiting=waiting):
-                self.assertEqual(self.joined('A\n', waiting, 'A\nNew.\n'), ({'state': 'pushed'}, waiting))
-        # Only the whole block, from a line break to the end, counts.
-        block = b'# From another run\n\nA\nNew.\n'
-        for waiting in (b'A\nW\nA\nNew.\n', b'A\nx' + block, b'A\n' + block[:-1] + b' x\n', b'A\n# From another run\n\nNew.\n'):
-            with self.subTest(waiting=waiting):
-                self.assertEqual(self.joined('A\n', waiting, 'A\nNew.\n'), ({'state': 'pushed'}, waiting + b'\n' + block))
-
-    def test_a_change_is_not_taken_for_one_that_waits_when_its_block_is_only_found_somewhere(self):
+    def test_only_the_agents_very_lessons_count_as_waiting_already(self):
+        self.assertEqual(self.joined('A\n', b'A\r\nNew.', 'A\nNew.\n'), ({'state': 'pushed'}, b'A\r\nNew.'))
+        self.assertIn('the same lessons wait for review already', self.stderr)
+        # A block that is there proves nothing: it may be approved text, or part of another run's.
         block = '\n# From another run\n\n'
         merged = f'## A\na\n{block}## A\na2\n'
         cases = {  # approved, waiting, what the agent leaves
             'an old block a person approved, which the agent tidies up': (merged, merged + '## W\nw\n', '## A\na2\n'),
             'the same, and what waits is above it': (merged, '## W\nw\n' + merged, '## A\na2\n'),
+            'an approved block that another run corrected': (merged.replace('a2', 'a1'), merged, '## A\na2\n'),
+            'an approved block that another run cut': (merged + '## Z\nz\n', merged, '## A\na2\n'),
             'the start of a longer block': ('1\n2\n3\n4\n', f'1\n2\n3\n4\n{block}1\n2\n3\n', '1\n2\n'),
             'a retry after another run added its block': ('A\n', f'A\nW\n{block}A\nNew.\n{block}X\n', 'A\nNew.\n'),
+            'a retry, which adds it again': ('A\n', f'A\nW\n{block}A\nNew.\n', 'A\nNew.\n'),
         }
         for name, (approved, waiting, left) in cases.items():
             with self.subTest(name):
@@ -817,13 +813,15 @@ printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"
     def test_a_push_that_landed_is_pushed_even_when_git_never_heard_back(self):
         push = module.Vault.push
 
-        def lost(vault, commit):
-            push(vault, commit)
-            return subprocess.CompletedProcess([], 124, b'', b'timed out')
+        for error in (b'timed out', b'error: RPC failed; HTTP 502\nfatal: the remote end hung up unexpectedly'):
+            def lost(vault, commit):
+                push(vault, commit)
+                return subprocess.CompletedProcess([], 124, b'', error)
 
-        with mock.patch.object(module.Vault, 'push', lost):
-            code, result = self.learn(actions='printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"')
-        self.assertEqual(result['docs'], {'state': 'pushed'}, self.stderr)
+            with self.subTest(error=error), mock.patch.object(module.Vault, 'push', lost):
+                self.assertEqual(self.joined('A\n', b'A\nW\n', 'A\nNew.\n'),
+                                 ({'state': 'pushed'}, b'A\nW\n\n# From another run\n\nA\nNew.\n'))
+                self.assertIn('look for repeats', self.stderr)
 
     def test_a_block_that_would_pass_what_a_run_reads_is_not_pushed_and_cuts_nothing(self):
         waiting = b'A\n' + b'w' * (module.workload.LESSONS_MAX_BYTES - 20) + b'\n'
@@ -1152,9 +1150,8 @@ class HelperTests(unittest.TestCase):
             module.plain_front_matter(b'---\r\n' + b'project: x\r\n' * (most // 13) + end)
         for text in ('\n' * most, ' \n\n' * (most // 3), '# \n' * (most // 3), '#' * most, 'a\n\n' * (most // 3)):
             for approved, changed in ((text, text[1:]), (text[:len(text) // 2], text), ('', text)):
-                block, _ = module.block_of(approved, changed)
+                module.block_of(approved, changed)
                 self.assertFalse(module.same_lessons(approved, changed + 'n\n'))
-                module.waits_already(text, approved, block)
         self.assertLess(time.process_time() - started, 10)
 
     def test_a_path_that_is_not_utf8_is_never_listed(self):
