@@ -11,8 +11,8 @@ It gives the image's learn agent (agent/learn) a clean checkout and a file:
   pull request of its own, never onto the run's.
 - the lessons: a copy of the stage's lessons file as the docs branch of the
   vault has it, which is what a person approved, alone in a directory. What
-  the agent changes in it is merged into the same file on the review branch
-  hatchward/lessons, and pushed without force for a person to merge. Anyone
+  the agent changes in it is pushed without force to the review branch
+  hatchward/lessons, for a person to merge, after all that waits there. Anyone
   whose run can reach the vault can write that branch, so nothing on it is
   shown to the agent or checked out (class Vault).
 
@@ -26,7 +26,7 @@ and against the agent's leftovers, not a boundary: git and gh run from the
 system's own directories, with git configuration this step writes, and every
 checkout's .git/config is put back before the step's own git commands run.
 """
-import collections
+import difflib
 import json
 import os
 from pathlib import Path
@@ -59,7 +59,10 @@ GIT_SECONDS = 45
 STEP_SECONDS = 590
 # Of that, the code half leaves this much for the lessons, which come after it.
 LESSONS_SECONDS = 40
-LESSONS_PUSH_TRIES = 4  # the first push and up to 3 retries, each merged into the remote branch as it is then
+LESSONS_PUSH_TRIES = 4  # the first push and up to 3 retries, each on the remote branch as it is then
+HEADING = re.compile(r'#{1,6}[ \t]')
+BLOCK_HEADING = '# From another run'
+DIFF_MAX = 1_000_000  # lines times lines: past it, all between the first and the last change is taken as added
 LESSONS_FILE_MAX_BYTES = 128 * 1024  # a longer file is refused unread; a run reads workload.LESSONS_MAX_BYTES of it
 PROMPT_MAX_BYTES = 64 * 1024
 PR_BODY_MAX_BYTES = 8 * 1024
@@ -414,115 +417,50 @@ def lines(text):
     return [line + '\n' for line in text.removesuffix('\n').split('\n')] if text else []
 
 
-def marked(text):
-    """Each line, the level of the heading it is (0 for none), and whether it is in a code block."""
-    fence = None
-    for line in lines(text):
-        mark = re.match(r' {0,3}(```|~~~)', line)
-        if mark and fence in (None, mark[1]):
-            fence = None if fence else mark[1]
-            yield line, 0, True
-        else:
-            heading = None if fence else re.match(r' {0,3}(#{1,6})\s', line)
-            yield line, len(heading[1]) if heading else 0, bool(fence)
+def only_in(text, other):
+    """Whether `text` has a line that `other` doesn't have in that order; blank lines don't count."""
+    rest = (line for line in lines(other) if line.strip())
+    return not all(line in rest for line in lines(text) if line.strip())
 
 
-def lesson_level(texts):
-    """The level of heading that starts a lesson, or 0: the highest that isn't just the title all texts share."""
-    levels = {}
-    for text in texts:
-        for line, level, _ in marked(text):
-            if level:
-                levels.setdefault(level, []).append(line.strip())
-    return min((level for level, found in levels.items() if len(set(found)) > 1 or len(found) != len(texts)), default=0)
+def block_of(approved, changed):
+    """What the agent added to the approved lessons, as one block under a heading of its own, or ''.
 
-
-def lessons_in(text, level):
-    """The text as lessons, in order: (its text, whether it starts with a heading).
-
-    A lesson is a heading of at most `level` and all under it. Before the first of those, where
-    nothing says what belongs together, it is each line with the indented ones that follow.
+    Every piece is copied from the agent's text as it is. The heading a piece was under is repeated
+    above it only as a label: where that is a wrong guess, nothing but the label is wrong.
     """
-    found, headed = [], False
-    for line, heading, fenced in marked(text):
-        starts = 0 < heading <= level
-        if starts or not found or not (headed or fenced or line[0].isspace()):
-            headed = starts
-            found.append(([], headed))
-        found[-1][0].append(line)
-    return [(''.join(lesson), headed) for lesson, headed in found]
+    if not only_in(changed, approved):
+        return ''
+    old, new = lines(approved), lines(changed)
+    start = len(os.path.commonprefix([old, new]))
+    end = len(os.path.commonprefix([old[start:][::-1], new[start:][::-1]]))
+    old, last = old[start:len(old) - end], len(new) - end
+    pieces = [(start, last)]
+    if len(old) * (last - start) <= DIFF_MAX:
+        pieces = []
+        for tag, _, _, a, b in difflib.SequenceMatcher(None, old, new[start:last], autojunk=False).get_opcodes():
+            if tag in ('equal', 'delete'):
+                continue
+            # Lessons share lines like `**Fix**`: a few between two pieces belong to the new one.
+            if pieces and start + a - pieces[-1][1] <= 3:
+                a = pieces.pop()[0] - start
+            pieces.append((start + a, start + b))
+    block, label = [BLOCK_HEADING], None
+    for a, b in pieces:
+        piece = ''.join(new[a:b]).strip('\n')
+        if not piece.strip():
+            continue
+        heading = next((line for line in reversed(new[:a]) if HEADING.match(line)), None)
+        if heading and heading != label and not HEADING.match(piece):
+            block.append(heading.rstrip('\n'))
+        block.append(piece)
+        label = next((line for line in reversed(new[:b]) if HEADING.match(line)), None)
+    return '\n\n'.join(block) + '\n'
 
 
-def merge_lessons(waiting, approved, changed):
-    """What the agent changed in the approved lessons, made to the ones waiting for review.
-
-    (the text, whether a lesson it removed or reworded had to stay). The agent never saw the waiting
-    lessons, and lines of theirs may read like its own. So whole lessons go in and come out, never
-    lines of one: a lesson comes out only if the waiting text has it word for word, and one without
-    a heading only if all before it is as approved too. git's merges, and any other that goes by
-    lines, mix two lessons written to one template, or take a line from the wrong one.
-    """
-    texts = [text.lstrip('\n') for text in (waiting, approved, changed)]
-    level = lesson_level(texts)
-    old, base, new = ([(text.rstrip(), headed) for text, headed in lessons_in(text, level)] for text in texts)
-    plain = sum(not headed for _, headed in old)  # the waiting lessons without a heading come first
-    same = next((i for i, (a, b) in enumerate(zip(old, base)) if a != b), min(len(old), len(base)))
-    where = {}
-    for i, lesson in enumerate(old):
-        where.setdefault(lesson, []).append(i)
-
-    def gaps(text, other):
-        """The lessons of `text` that `other` lacks, by the lesson they follow that both have."""
-        left, found, after = collections.Counter(other), {}, None
-        for i, lesson in enumerate(text):
-            if left[lesson]:
-                left[lesson] -= 1
-                after = lesson, left[lesson]
-            else:
-                found.setdefault(after, []).append(i)
-        return found, after
-
-    def place(i):
-        """Where the approved lesson i is in the waiting ones, or None when that isn't certain."""
-        if i < same:
-            return i
-        return where[base[i]][0] if base[i][1] and len(where.get(base[i], [])) == 1 else None
-
-    removed, _ = gaps(base, new)
-    added, final = gaps(new, base)
-    left, kept = collections.Counter(new), {None: -1}
-    for i, lesson in enumerate(base):
-        if left[lesson]:
-            left[lesson] -= 1
-            kept[lesson, left[lesson]] = i
-    headings = {text.split('\n', 1)[0] for text, headed in old if headed}
-    waits = '\0'.join(['', *(lesson for lesson, headed in old if not headed), ''])
-    gone, inserted, stayed = set(), {}, False
-    for after in {**removed, **added}:
-        places = [place(i) for i in removed.get(after, [])]
-        for i, at in zip(removed.get(after, []), places):
-            if at is not None:
-                gone.add(at)
-            elif not base[i][1] or base[i][0].split('\n', 1)[0] in headings:
-                stayed = True  # else the review branch has taken it out already
-        known = [at for at in places if at is not None]
-        before = place(kept[after]) if after in kept and after is not None else None
-        at = known[0] if known else before + 1 if before is not None and after != final else len(old)
-        text = [new[i] for i in added.get(after, [])]
-        loose = [lesson for lesson in text if not lesson[1]]
-        if loose and loose[0] in where and '\0'.join(['', *(lesson for lesson, _ in loose), '']) in waits:
-            loose = []  # they wait already
-        for lesson in loose + [lesson for lesson in text if lesson[1] and lesson not in where]:
-            # One without a heading would join the lesson above it, and one with a heading take those below.
-            inserted.setdefault(max(at, plain) if lesson[1] else min(at, plain), []).append(lesson)
-
-    ends = {(lesson.rstrip(), headed): lesson for lesson, headed in lessons_in(texts[2], level)}  # with the blank lines after
-    result = []
-    for i, lesson in enumerate([*(lesson for lesson, _ in lessons_in(texts[0], level)), '']):
-        result += [ends[new_one] for new_one in inserted.get(i, [])]
-        if i not in gone:
-            result.append(lesson)
-    return ''.join(result), stayed
+def with_block(waiting, block):
+    """The waiting file, byte for byte, then the block."""
+    return waiting + (b'' if waiting.endswith(b'\n') else b'\n') + b'\n' + block.encode()
 
 
 class Refused(Exception):
@@ -575,7 +513,7 @@ class Vault:
         return mode, name
 
     def lessons(self):
-        """The lessons file's body at the tip, or None when there is no such file. Raises Refused."""
+        """The lessons file at the tip, or None when there is no such file. Raises Refused."""
         parts = self.file.split('/')
         for count in range(1, len(parts)):
             folder = '/'.join(parts[:count])
@@ -592,11 +530,11 @@ class Vault:
             raise Refused(f'{self.file} is not a regular file')
         if int(self.call('cat-file', '-s', name)) > LESSONS_FILE_MAX_BYTES:
             raise Refused(f'{self.file} is over {LESSONS_FILE_MAX_BYTES} bytes')
-        return lessons_body(self.call('cat-file', 'blob', name))
+        return self.call('cat-file', 'blob', name)
 
     def commit(self, content, message):
         """A commit on the tip that changes the lessons file and nothing else."""
-        name = self.call('hash-object', '-w', '--stdin', input=content.encode()).decode().strip()
+        name = self.call('hash-object', '-w', '--stdin', input=content).decode().strip()
         self.call('read-tree', self.tip)
         self.call('update-index', '--add', '--cacheinfo', f'100644,{name},{self.file}')
         tree = self.call('write-tree').decode().strip()
@@ -626,7 +564,7 @@ def prepare_docs(git, args):
         reason = vault.fetch(args['--docs-branch'])
         if reason is not None:
             return None, None, {'state': 'unreachable', 'reason': reason}
-        approved = vault.lessons() or ''
+        approved = lessons_body(vault.lessons() or b'')
     lessons = WORK / 'docs' / args['--docs-file']
     lessons.parent.mkdir(parents=True)
     lessons.write_bytes((front_matter(args) + approved).encode())
@@ -650,9 +588,16 @@ def read_lessons(args):
 
 
 def finish_docs(git, approved, args):
+    """Push what the agent changed for a person to review.
+
+    With nothing else waiting for review, the lessons file is the agent's. Otherwise all that waits
+    stays as it is, and what the agent added follows it: the agent never saw that text, and no rule
+    for finding its place in there, or what to take out of it, was safe.
+    """
     changed = read_lessons(args)
     if changed is None or changed.strip() == approved.strip():
         return {'state': 'unchanged'}
+    block = block_of(approved, changed)
     message = f'Lessons from {args["--stage"]} (Hatchward)\n\nHatchward-Learn: {assignment_id()}\n'
     with Vault(git, args) as vault:
         for _ in range(LESSONS_PUSH_TRIES):
@@ -662,18 +607,23 @@ def finish_docs(git, approved, args):
             if reason is not None:
                 break
             waiting = vault.lessons()
-            merged, stayed = (changed, False) if waiting is None else merge_lessons(waiting, approved, changed)
-            if stayed:
-                print('hatchward/learn: lessons: the agent removed or reworded a lesson that the review branch has '
-                      'changed too; the review branch keeps its own', file=sys.stderr)
-            if waiting is not None and merged.strip() == waiting.strip():
-                if stayed:
-                    raise Refused('nothing of the change could be made to the review branch')
-                return {'state': 'unchanged'}  # the same change waits for review already
-            size, most = len(merged.encode()), workload.LESSONS_MAX_BYTES
-            if len(merged.strip().encode()) > most and size >= len((waiting or '').encode()):
+            body = lessons_body(waiting or b'')
+            if waiting is None or body.strip() == approved.strip():
+                text, content = changed, (front_matter(args) + changed.lstrip('\n')).encode()
+            elif body.strip() == changed.strip() or block and f'\n{block}' in f'\n{body}':
+                print('hatchward/learn: lessons: the same change waits for review already', file=sys.stderr)
+                return {'state': 'pushed'}
+            else:
+                if only_in(approved, changed):
+                    print('hatchward/learn: lessons: the agent took out or reworded lessons; while other changes wait '
+                          'for review, the old ones stay', file=sys.stderr)
+                if not block:
+                    raise Refused('the agent added nothing, and nothing is taken out while other changes wait')
+                text, content = f'{body}\n{block}', with_block(waiting, block)
+            size, most = len(text.encode()), workload.LESSONS_MAX_BYTES
+            if len(text.strip().encode()) > most and size >= len(body.encode()):
                 raise Refused(f'{args["--docs-file"]} would hold more than the {most} bytes a run reads')
-            pushed = vault.push(vault.commit(front_matter(args) + merged.lstrip('\n'), message))
+            pushed = vault.push(vault.commit(content, message))
             if pushed.returncode == 0:
                 return {'state': 'pushed'}
             reason = workload.failure_class(pushed.stderr)

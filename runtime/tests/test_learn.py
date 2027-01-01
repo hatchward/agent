@@ -1,7 +1,9 @@
+import collections
 import importlib.util
 import io
 import json
 import os
+import random
 from pathlib import Path
 import shutil
 import subprocess
@@ -566,14 +568,14 @@ printf 'stray\\n' > "$(dirname "$HATCHWARD_LESSONS_FILE")/other.md"
         self.assertEqual(git('--git-dir', str(self.f.vault), 'rev-parse', 'main', env=self.f.env),
                          git('--git-dir', str(self.f.vault), 'rev-parse', 'hatchward/lessons~1', env=self.f.env))
 
-    def test_lessons_build_on_the_review_branch_and_rewrite_the_names_in_the_front_matter(self):
+    def test_lessons_follow_the_ones_on_the_review_branch_whose_file_stays_as_it_is(self):
         self.learn(actions='printf "First.\\n" >> "$HATCHWARD_LESSONS_FILE"')
         (self.run_dir / 'learn/result.json').unlink()
         code, result = self.learn(args=argv(project='Shop renamed', learn_branch='hatchward/learn/t-4f1c9e2a-20000000'),
                                   actions='printf "Second.\\n" >> "$HATCHWARD_LESSONS_FILE"')
         self.assertEqual(result['docs'], {'state': 'pushed'})
         content = git('--git-dir', str(self.f.vault), 'show', 'hatchward/lessons:hatchward/lessons/p1/build.md', env=self.f.env)
-        self.assertEqual(content, '---\nproject: Shop renamed\nstage: Build\n---\nFirst.\nSecond.\n')
+        self.assertEqual(content, '---\nproject: Shop\nstage: Build\n---\nFirst.\n\n# From another run\n\nSecond.\n')
 
     def test_an_unchanged_lessons_file_is_unchanged_even_when_only_the_names_differ(self):
         self.learn(actions='printf "First.\\n" >> "$HATCHWARD_LESSONS_FILE"')
@@ -604,7 +606,7 @@ GIT_CONFIG_GLOBAL={self.f.root}/home/.gitconfig git clone -q -b hatchward/lesson
 cd {other} && {change} && git add -A && git -c user.name=a -c user.email=a@a commit -qm meanwhile && git push -q origin HEAD:hatchward/lessons
 '''
 
-    def test_a_review_branch_that_moved_meanwhile_is_rebased_on_and_pushed(self):
+    def test_a_review_branch_that_moved_meanwhile_is_built_on_and_pushed(self):
         self.learn(actions='printf "First.\\n" >> "$HATCHWARD_LESSONS_FILE"')
         (self.run_dir / 'learn/result.json').unlink()
         code, result = self.learn(actions=self.meanwhile('printf x > x'))
@@ -620,7 +622,7 @@ cd {other} && {change} && git add -A && git -c user.name=a -c user.email=a@a com
         code, result = self.learn(actions=self.meanwhile(f'printf "Other.\\n" >> {LESSONS}'))
         self.assertEqual(result['docs'], {'state': 'pushed'}, self.stderr)
         self.assertEqual(self.f.show(self.f.vault, f'hatchward/lessons:{LESSONS}'),
-                         '---\nproject: Shop\nstage: Build\n---\nFirst.\nOther.\nSecond.\n')
+                         '---\nproject: Shop\nstage: Build\n---\nFirst.\nOther.\n\n# From another run\n\nSecond.\n')
 
     def test_the_lessons_push_is_tried_four_times_at_most(self):
         self.learn(actions='printf "First.\\n" >> "$HATCHWARD_LESSONS_FILE"')
@@ -676,52 +678,56 @@ printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"
         code, result = self.learn(actions='printf "1.\\nThree.\\n" > "$HATCHWARD_LESSONS_FILE"')
         self.assertEqual(result['docs'], {'state': 'pushed'}, self.stderr)
         self.assertEqual(self.f.show(self.f.vault, f'hatchward/lessons:{LESSONS}'),
-                         '---\nproject: Shop\nstage: Build\n---\n1.\nThree.\nWaiting.\n')
+                         'One.\nTwo.\nThree.\nWaiting.\n\n# From another run\n\n1.\n')
 
-    def merged(self, approved, waiting, left):
-        """The result, and the review branch's lessons, after an agent that was given `approved` leaves `left`."""
+    def joined(self, approved, waiting, left):
+        """The docs result, and the review branch's lessons file, after an agent given `approved` leaves `left`."""
         name = f'acme/m{len(list(self.f.github.glob("acme/*")))}'
         bare = self.f.repo(name, {'README.md': 'vault\n', **({LESSONS: approved} if approved else {})})
         text = self.f.root / 'text'
-        text.write_text(waiting)
+        text.write_bytes(waiting)
         self.f.commit(bare, 'hatchward/lessons', f'mkdir -p hatchward/lessons/p1; cp {text} {LESSONS}')
         text.write_text(left)
         code, result = self.learn(argv(docs_repo=name), actions=f'cat {text} > "$HATCHWARD_LESSONS_FILE"')
         self.assertEqual(code, 0, self.stderr)
-        return result['docs']['state'], module.lessons_body(
-            self.f.show(bare, f'hatchward/lessons:{LESSONS}').encode())
+        file = subprocess.run(['git', '--git-dir', str(bare), 'show', f'hatchward/lessons:{LESSONS}'],
+                              env=self.f.env, check=True, capture_output=True).stdout
+        return result['docs'], file
 
-    def test_a_lesson_written_like_one_that_waits_is_kept_whole_beside_it(self):
-        lesson = '## {0}\n\n**Symptom**\n\nThe build failed in CI with exit code 1.\n\n**Fix**\n\nRun `bun {0}` first.\n'
-        lint, types = lesson.format('lint'), lesson.format('tsc')
-        self.assertEqual(self.merged('', lint, types), ('pushed', lint + types))
-        self.assertEqual(self.merged('A\n', 'A\n' + lint, 'A\n' + types), ('pushed', 'A\n' + lint + types))
+    def test_what_waits_for_review_is_kept_byte_for_byte_before_what_the_agent_added(self):
+        for waiting in (b'A\nWaiting.\n', b'A\r\nWaiting.', b'---\nproject: Other\n---\n\n\nA\n\xff\0 Waiting.\n\n\n', b'\n'):
+            with self.subTest(waiting=waiting):
+                result, file = self.joined('A\n', waiting, 'A\nNew.\n')
+                self.assertEqual(result, {'state': 'pushed'}, self.stderr)
+                self.assertEqual(file, waiting + (b'' if waiting.endswith(b'\n') else b'\n') + b'\n# From another run\n\nNew.\n')
 
-    def test_what_the_agent_removes_or_replaces_beside_a_waiting_lesson_is_gone(self):
-        self.assertEqual(self.merged('A\nWRONG\n', 'A\nWRONG\nWaiting\n', 'A\n'), ('pushed', 'A\nWaiting\n'))
-        self.assertEqual(self.merged('Use npm\n', 'Use npm\nWaiting\n', 'Use bun\n'), ('pushed', 'Use bun\nWaiting\n'))
-        self.assertEqual(self.merged('## A\n\na\n\n## B\n\nb\n', '## A\n\na\n\n## B\n\nb\n\n## C\n\nc\n', '## A\n\na\n'),
-                         ('pushed', '## A\n\na\n\n## C\n\nc\n'))
+    def test_with_nothing_else_waiting_the_lessons_are_the_agents(self):
+        result, file = self.joined('A\nWRONG\n', b'---\nproject: x\n---\nA\nWRONG\n', 'New.\nA\n')
+        self.assertEqual((result, file), ({'state': 'pushed'}, b'---\nproject: Shop\nstage: Build\n---\nNew.\nA\n'))
 
-    def test_a_removal_that_cannot_be_made_is_not_reported_as_unchanged(self):
-        approved, waiting = '## A\na1\na2\n', '## A\na1\nreworded\n## B\na1\nb\n'
-        self.assertEqual(self.merged(approved, waiting, ''), ('push_failed', waiting))
-        self.assertEqual(self.merged(approved, waiting, 'New\n'), ('pushed', 'New\n' + waiting))
-        self.assertIn('the review branch keeps its own', self.stderr)
-        self.assertEqual(self.merged('Use npm\n', 'Use npm v9\n', ''), ('push_failed', 'Use npm v9\n'))
+    def test_nothing_is_taken_out_while_other_changes_wait(self):
+        waiting = b'A\nWRONG\nWaiting.\n'
+        self.assertEqual(self.joined('A\nWRONG\n', waiting, 'A\n'), ({'state': 'push_failed', 'reason': 'rejected'}, waiting))
+        self.assertIn('the agent added nothing', self.stderr)
+        self.assertEqual(self.joined('A\nWRONG\n', waiting, ''), ({'state': 'push_failed', 'reason': 'rejected'}, waiting))
+        result, file = self.joined('A\nWRONG\n', waiting, 'A\nRight\n')
+        self.assertEqual((result, file), ({'state': 'pushed'}, waiting + b'\n# From another run\n\nRight\n'))
+        self.assertIn('the old ones stay', self.stderr)
+        self.assertEqual(self.joined('A\n', waiting, 'A\n'), ({'state': 'unchanged'}, waiting))
 
-    def test_a_lesson_that_waits_already_is_not_added_again(self):
-        self.assertEqual(self.merged('A\n', 'A\nX\nN\n', 'A\nN\n'), ('unchanged', 'A\nX\nN\n'))
+    def test_a_change_that_waits_already_is_not_added_again_and_is_no_failure(self):
+        for waiting in (b'A\nW\n\n# From another run\n\nNew.\n', b'A\nW\n\n# From another run\n\nNew.\n\n# From another run\n\nX\n',
+                        b'A\nNew.\n'):
+            with self.subTest(waiting=waiting):
+                self.assertEqual(self.joined('A\n', waiting, 'A\nNew.\n'), ({'state': 'pushed'}, waiting))
+        # The same words in somebody's lesson are not the agent's change.
+        result, file = self.joined('## A\na\n', b'## A\na\n## B\n- run\n', '## A\na\n- run\n')
+        self.assertEqual(file, b'## A\na\n## B\n- run\n\n# From another run\n\n## A\n\n- run\n')
 
-    def test_lines_that_look_like_conflict_markers_are_only_text(self):
-        marks = ''.join(f'{c * n}{label}\n' for n in (7, 64) for c, label in (('<', ' a'), ('|', ' b'), ('=', ''), ('>', ' c')))
-        self.assertEqual(self.merged('', marks, 'New\n'), ('pushed', marks + 'New\n'))
-
-    def test_lessons_with_no_newline_at_the_end_stay_on_lines_of_their_own(self):
-        self.f.commit(self.f.vault, 'hatchward/lessons', f'mkdir -p hatchward/lessons/p1; printf "Waiting." > {LESSONS}')
-        code, result = self.learn(actions='printf "New." >> "$HATCHWARD_LESSONS_FILE"')
-        self.assertEqual(result['docs'], {'state': 'pushed'}, self.stderr)
-        self.assertTrue(self.f.show(self.f.vault, f'hatchward/lessons:{LESSONS}').endswith('---\nWaiting.\nNew.\n'))
+    def test_a_block_that_would_pass_what_a_run_reads_is_not_pushed_and_cuts_nothing(self):
+        waiting = b'A\n' + b'w' * (module.workload.LESSONS_MAX_BYTES - 20) + b'\n'
+        self.assertEqual(self.joined('A\n', waiting, 'A\nNew.\n'), ({'state': 'push_failed', 'reason': 'rejected'}, waiting))
+        self.assertIn('bytes a run reads', self.stderr)
 
     def test_a_path_in_the_wrong_place_stops_the_lessons_and_not_the_code(self):
         outside = self.f.root / 'outside'
@@ -980,54 +986,53 @@ class HelperTests(unittest.TestCase):
                         if module.escapes(root, n)}
             self.assertEqual(escaping, {'chained', 'absolute', 'plain', 'byname'})
 
-    def test_a_line_of_a_waiting_lesson_is_never_taken_for_one_the_agent_removed(self):
-        merge = module.merge_lessons
-        cases = [  # approved, waiting, what the agent left, the result, whether something stayed
-            # The line it removed is in another lesson too, or in that one alone by now.
-            ('## A\na\n- run\n', '## B\n- run\nb\n', '## A\na\n', '## B\n- run\nb\n## A\na\n', False),
-            ('## A\na\n- run\n', '## A\na\n## B\n- run\nb\n', '## A\na\n', '## A\na\n## B\n- run\nb\n', True),
-            ('## A\n- run\n', '## B\n- run\n## A\n- run\n', '## A\n', '## B\n- run\n## A\n', False),
-            ('## A\n- run\n', '## B\n- run\n## A\n- run\n', '', '## B\n- run\n', False),
-            ('- x\n- y\n', '- x\n- z\n- y\n', '- x\n', '- x\n- z\n- y\n', True),
-            ('- x\n- y\n', '- x\n- y\n- z\n- y\n', '- x\n', '- x\n- z\n- y\n', False),
-            ('## A\n### Fix\n- r\n## C\nc\n', '## A\n## C\nc\n## B\n### Fix\n- r\n', '## A\n## C\nc\n',
-             '## A\n## C\nc\n## B\n### Fix\n- r\n', True),
-            # The same lesson changed twice: both versions, whole.
-            ('## A\na\n## B\n', '## A\na\nmore\n## B\n', '## A\nb\n## B\n', '## A\na\nmore\n## B\n## A\nb\n', True),
-            # A title that all share, or the one heading there is, starts no lesson.
-            ('# T\n- a\n- b\n', '# T\n- a\n- b\n- w\n', '# T\n- b\n- n\n', '# T\n- b\n- w\n- n\n', False),
-            ('# T\n\n', '# T\n\n## W\nw\n', '# T\n\n## N\nn\n', '# T\n\n## W\nw\n## N\nn\n', False),
-            # An edit to the last approved lesson stays in it.
-            ('## A\nUse npm\n', '## A\nUse npm\n## W\nw\n', '## A\nUse bun\n', '## A\nUse bun\n## W\nw\n', False),
-            ('## A\na\n', '## A\na\n## B\n- run\n', '## A\na\n- run\n', '## A\na\n- run\n## B\n- run\n', False),
-            # A new lesson is whole, and takes no line of another.
-            ('## A\na\n**Fix**\na2\n', '## B\nb\n', '## N\nn\n**Fix**\nn2\n', '## B\nb\n## N\nn\n**Fix**\nn2\n', False),
-            ('## A\na\n## C\nc\n', '## A\na\n- w\n## C\nc\n', '## A\na\n## N\nn\n## C\nc\n',
-             '## A\na\n- w\n## C\nc\n## N\nn\n', False),
-            ('top\n', 'top\n- w\n## B\nb\n', 'top\nnew\n## N\nn\n', 'top\n- w\nnew\n## B\nb\n## N\nn\n', False),
-            ('a\nb\nc\n', 'a\nb\nc\nW\n', 'a\nnew\nb\nc\n', 'a\nnew\nb\nc\nW\n', False),
-            # No newline at the end.
-            ('## A\na', '## A\na\n## W\nw', '## A\na\n## N\nn', '## A\na\n## W\nw\n## N\nn\n', False),
-            # A heading in a code block is none.
-            ('## A\na\n', '## A\na\n## W\nw\n', '## A\na\n## N\n```\n# x\n```\nn\n',
-             '## A\na\n## W\nw\n## N\n```\n# x\n```\nn\n', False),
+    def test_the_block_is_what_the_agent_added_under_the_heading_it_had(self):
+        cases = [  # approved, what the agent left, the block below its own heading
+            # Cases from the reviews of earlier merges, which went by the waiting text.
+            ('## A\na\n- run\n', '## A\na\n', None),
+            ('## A\nUse npm\n', '## A\nUse bun\n', '## A\n\nUse bun\n'),
+            ('## DB\n- never by hand\n', '## DB\n- never by hand\n- except in staging\n', '## DB\n\n- except in staging\n'),
+            ('## A\na1\n## C\nc\n', '## A\na1\n## N\nn\n## C\nc\n', '## N\nn\n'),
+            ('## A\na\n', '## A\na\n- a2\n# N\nn\n', '## A\n\n- a2\n# N\nn\n'),
+            ('**A**\na\n', '**A**\na\na2\n', 'a2\n'),
+            # A new lesson that shares lines with the one it replaces is whole.
+            ('## A\na\n\n**Fix**\n\na2\n', '## N\nn\n\n**Fix**\n\nn2\n', '## N\nn\n\n**Fix**\n\nn2\n'),
+            # Two lessons: each piece under its own heading.
+            ('## A\na\n1\n2\n3\n## B\nb\n', '## A\na!\n1\n2\n3\n## B\nb\nb2\n', '## A\n\na!\n\n## B\n\nb2\n'),
+            # Fuzz seeds 70060758 and 70056257: a heading with nothing under it, twice.
+            ('# Title\n\n## A0\n\n### Sub\n### Sub\n**Fix**\n', '# Title\n\n## A0\n\n### Sub\n### Sub\n', None),
+            ('# Title\n\n## A0\n\n### Sub\n### Sub\n', '# Title\n\n## A0\n\n### Sub\n\n', None),
+            # A wrong guess at the heading is a wrong label, and nothing else.
+            ('## A\n```\n# x\n```\n', '## A\n```\n# x\n```\nn\n', '# x\n\nn\n'),
+            ('', 'n', 'n\n'), ('a\n', 'a\n\n\n', None),
         ]
-        for approved, waiting, left, result, stayed in cases:
-            with self.subTest(approved=approved, waiting=waiting, left=left):
-                self.assertEqual(merge(waiting, approved, left), (result, stayed))
+        for approved, left, block in cases:
+            with self.subTest(approved=approved, left=left):
+                self.assertEqual(module.block_of(approved, left), f'# From another run\n\n{block}' if block else '')
 
-    def test_waiting_lessons_made_to_be_slow_to_merge_are_not(self):
+    def test_what_waits_starts_the_result_and_every_added_line_is_in_it_whatever_the_texts(self):
+        pieces = ['# T\n', '## A\n', '## B\n', '### Sub\n', '- run\n', '  more\n', '**Fix**\n', '\n', '```\n', 'x\r\n', '---\n', 'end']
+        for seed in range(5000):
+            pick = random.Random(seed)
+            waiting, approved, changed = (''.join(pick.choices(pieces, k=pick.randint(0, 9))) for _ in range(3))
+            if pick.random() < .7:  # an edit of the approved lessons, and not another text
+                changed = ''.join(line for line in approved.splitlines(True) if pick.random() < .8) + changed
+            block, raw = module.block_of(approved, changed), waiting.encode() + bytes([pick.randrange(256)])
+            with self.subTest(seed=seed):
+                result = module.with_block(raw, block)
+                self.assertTrue(result.startswith(raw))
+                self.assertIn(result[len(raw):], (b'\n' + block.encode(), b'\n\n' + block.encode()))
+                count = lambda text: collections.Counter(line for line in text.split('\n') if line.strip())
+                self.assertEqual(count(changed) - count(approved) - count(block), collections.Counter())
+                self.assertEqual(bool(block), module.only_in(changed, approved))
+
+    def test_an_agents_file_made_to_be_slow_to_compare_is_not(self):
         most = module.LESSONS_FILE_MAX_BYTES
-        approved = ''.join(f'- rule {i}\n\n' for i in range(300))
-        changed = approved.replace('- rule 7', '- better 7')
         started = time.process_time()
-        for waiting in ('\n' * most, '<' * (most // 2) + '\n<' * (most // 4), approved + '\n' * (most - len(approved)),
-                        '\n' + approved + '\n' * (most - len(approved))):
-            module.merge_lessons(waiting, approved, changed)
-        for text in ('\n' * most, '- x\n' * (most // 4), '# x\n' * (most // 4), '- x\n\n' * (most // 5)):
-            module.merge_lessons(text, text[::2], text[:most // 2])
-            module.merge_lessons(text + 'w\n', text, changed)
-        self.assertLess(time.process_time() - started, 15)
+        for text in ('\n' * most, '- x\n' * (most // 4), 'a\n\n' * (most // 3), '<' * most, 'a\nb\n' * 499):
+            for approved, changed in ((text, text[1:]), (text[::-1], text), (text[:len(text) // 2], 'n\n' + text), ('', text)):
+                module.block_of(approved, changed)
+        self.assertLess(time.process_time() - started, 20)
 
     def test_a_path_that_is_not_utf8_is_never_listed(self):
         self.assertTrue(module.utf8('a/CLAUDE.md'))

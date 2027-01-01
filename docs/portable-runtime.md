@@ -344,18 +344,19 @@ a learn step only to an image that declares the feature.
    proxy, never onto the run's. Its body starts with a fixed header and the
    ticket, run and run pull request links, then the agent's
    `$HATCHWARD_LEARN_PR_BODY` (at most 8 KiB).
-7. **The lessons.** The agent's change to the approved lessons is merged into
-   the file as `hatchward/lessons` has it (or the docs branch, before that
-   exists): one commit that holds only the lessons file, as a regular file with
-   its `project` and `stage` front matter rewritten, pushed without force for a
-   person to merge. New lessons follow the ones already waiting there. A lesson,
-   which is a heading and all under it, goes in or comes out whole: one the
-   agent removed or reworded comes out only if the branch has it word for word.
-   Otherwise the branch keeps its own beside the new one, the log says so, and
-   with nothing else to push it is `push_failed`, `rejected`. Lines before the
-   first such heading go one by one. A review branch that is
-   behind the docs branch stays behind: merge it with a merge commit. When the branch moves
-   under it, the merge is done again on the new tip and pushed, up to 3 times.
+7. **The lessons.** One commit that holds only the lessons file, as a regular
+   file, on `hatchward/lessons` (or the docs branch, before that exists), pushed
+   without force for a person to merge. If that branch's lessons are still the
+   approved ones, the file is the agent's, with its `project` and `stage` front
+   matter rewritten. If anything else waits there, the whole file stays byte for
+   byte, and what the agent added to the approved lessons follows it in one block
+   under `# From another run`, each piece under the heading it had. So a lesson
+   the agent reworded is there twice, and one it took out stays, until the
+   person who reviews the branch takes the old one out; the log says so. With
+   nothing added it is `push_failed`, `rejected`. A block that is there already
+   counts as `pushed`. A review branch that is behind the docs branch stays
+   behind: merge it with a merge commit. When the branch moves meanwhile, all this
+   is done again on the new tip, up to 3 times.
    A file that would hold more than the 32 KiB a run reads is not pushed
    (`push_failed`, `rejected`), unless the change makes it shorter: a full
    review branch takes no more lessons for the stage until a person merges or

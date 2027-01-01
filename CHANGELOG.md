@@ -15,7 +15,8 @@ All notable changes to the agent images are documented here. Format follows
 ### Fixed
 - Learn: a file or symlink in the wrong place in the vault no longer stops the code pull
   request, writes outside the vault, or reports `unchanged`.
-- Learn: two runs of one stage that learn at once keep both runs' lessons, and a contested push
+- Learn: while other lessons wait for review, the file stays as it is and a run's new lessons
+  follow in a block of their own, so two runs that learn at once keep both. A contested push
   is retried whatever the vault's repository is called.
 - Learn: a slow code half leaves time for the lessons, and its result is written first. A
   `result.json` from before the step is removed.
