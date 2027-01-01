@@ -1058,7 +1058,9 @@ for layer in "opencode:$opencode" "goose:$goose"; do
   out="$(docker run --rm "${CAPS[@]}" "$image" "$cli" --version 2>"$last_stderr")"
   [ -n "$out" ] || fail "$cli --version printed nothing"
   code=0
-  docker run --rm "${CAPS[@]}" -e AGENT_REPO=octocat/Hello-World -e AGENT_PROMPT=hello "$image" \
+  # A model is given so that goose gets past its provider check to this one.
+  docker run --rm "${CAPS[@]}" -e AGENT_REPO=octocat/Hello-World -e AGENT_PROMPT=hello \
+    -e AGENT_MODEL=anthropic/claude-haiku-4-5 "$image" \
     >"$tmp/out-$cli" 2>"$last_stderr" || code=$?
   [ "$code" -eq 2 ] || fail "$cli: expected exit 2 without a credential, got $code"
   contains "$(cat "$last_stderr")" "agent/$cli: no model credential" "$cli credential guard"
