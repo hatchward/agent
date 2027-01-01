@@ -1062,8 +1062,8 @@ pass "learn step: hatchward/stop, hatchward/learn with agent/learn, result.json,
 # 15. The same with the real, pinned Claude Code and no credential: a stand-in
 # for the model API on localhost scripts it (tests/lib/fake_model.py), with
 # the network off. The run is cut off in the middle of a command, which Claude
-# Code started in a session of its own: hatchward/stop must end both. Then the vault's review branch, which nobody
-# approved, holds hostile lessons and a planted .claude at every level: none of
+# Code started in a session of its own: hatchward/stop must end both. Then the
+# vault's review branch, which nobody approved, holds hostile lessons and a planted .claude at every level: none of
 # it may be in any request Claude sends, while a skill on the code's approved
 # base is there, so the check can tell. The lesson Claude adds with its own
 # tools lands.
@@ -1083,12 +1083,13 @@ python3 -I /fake_model.py 8399 /tmp/model.log /tmp/hatchward-learn/docs/$file &
 sleep 1
 setpriv --reuid=1000 --regid=1000 --clear-groups env HOME=/home/agent ANTHROPIC_API_KEY=sk-smoke \
   setsid sh -c "cd /workspace; echo \$\$ > $run/workload/agent.sid; exec /home/agent/.local/bin/claude -p --dangerously-skip-permissions \"SMOKE RUN\"" < /dev/null &
-command_session() { ps -eo sess=,args= | sed -n "s/^ *\([0-9]*\) sleep 987\$/\1/p"; }
+command_session() { ps -eo sess=,args= | sed -n "s|^ *\([0-9]*\) tail -f /dev/null\$|\1|p"; }
 for _ in $(seq 60); do [ -z "$(command_session)" ] || break; sleep 0.5; done
 echo "running=$(command_session | grep -c .)"
+echo "command-answer=$(grep -o "\"tool_result\".\{0,400\}" /tmp/model.log | head -1)"  # empty while it runs
 [ "$(command_session)" = "$(cat $run/workload/agent.sid)" ] && echo "in-the-recorded-session" || echo "in-another-session"
 /usr/local/bin/hatchward/stop && echo "stop-exit=0"
-ps -eo args= | grep -q "^sleep 987" && echo "command-survived" || echo "command-gone"
+ps -eo args= | grep -q "^tail -f /dev/null" && echo "command-survived" || echo "command-gone"
 export HOME=/root GIT_CONFIG_NOSYSTEM=1
 git config --global init.defaultBranch main
 git config --global user.name t && git config --global user.email t@t

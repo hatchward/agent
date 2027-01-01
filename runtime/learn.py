@@ -60,7 +60,7 @@ STEP_SECONDS = 590
 # Of that, the code half leaves this much for the lessons, which come after it.
 LESSONS_SECONDS = 40
 LESSONS_PUSH_TRIES = 4  # the first push and up to 3 retries, each merged into the remote branch as it is then
-LESSONS_FILE_MAX_BYTES = 1024 * 1024  # a longer file is refused unread; a run reads workload.LESSONS_MAX_BYTES of it
+LESSONS_FILE_MAX_BYTES = 128 * 1024  # a longer file is refused unread; a run reads workload.LESSONS_MAX_BYTES of it
 PROMPT_MAX_BYTES = 64 * 1024
 PR_BODY_MAX_BYTES = 8 * 1024
 TITLE_MAX = 256
@@ -414,28 +414,106 @@ def lines(text):
     return re.findall(r'[^\n]*\n', text)
 
 
-def both(waiting, approved, changed):
-    """One conflict of Vault.merge: the waiting lines without what the agent removed, then what it added.
+def embed(part, whole):
+    """Where each line of `part` is in `whole`, in order and as early as possible, or None when it isn't all there."""
+    places, at = [], 0
+    for line in part:
+        while at < len(whole) and whole[at] != line:
+            at += 1
+        if at == len(whole):
+            return None
+        places.append(at)
+        at += 1
+    return places
 
-    And whether something it removed had to stay: the waiting lessons changed that passage as
-    well, and a line of it found elsewhere may belong to another lesson.
+
+def merge_lessons(waiting, approved, changed):
+    """What the agent changed in the approved lessons, made to the ones waiting for review.
+
+    (the text, whether a passage it removed had to stay). The agent never saw the waiting lessons,
+    and a line of theirs may well read like one it removed. So nothing is removed unless its place
+    is certain: the approved lessons are all in the waiting ones, either at the start or with only
+    one way to find the passage. git's own merges align lines that merely look alike: they mix two
+    lessons written to one template, and remove lines from the wrong one.
     """
-    def find(run, start=0):
-        return next((i for i in range(start, len(kept) - len(run) + 1) if kept[i:i + len(run)] == run), None)
+    old, base, new = lines(waiting), lines(approved), lines(changed)
+    start = old[:len(base)] == base
+    first = list(range(len(base))) if start else embed(base, old)
+    last = first if start or first is None else [len(old) - 1 - i for i in embed(base[::-1], old[::-1])][::-1]
 
-    kept, added, stayed, here = list(waiting), [], False, 0
-    for tag, a, b, c, d in difflib.SequenceMatcher(None, approved, changed, autojunk=False).get_opcodes():
-        at = find(approved[a:b], here)
+    def holds(run, at):
+        return at + len(run) <= len(old) and old[at:at + len(run)] == run
+
+    def places(a, b):
+        """The waiting lines that are the approved lines a to b, or None when that isn't certain."""
+        if first is None:
+            return None
+        if start:
+            return list(range(a, b))
+        if sum(holds(base[a:b], i) for i in range(len(old))) == 1 and holds(base[a:b], first[a]):
+            return list(range(first[a], first[a] + b - a))
+        found = []
+        for i in range(a, b):
+            if base[i].strip():
+                if first[i] != last[i]:
+                    return None
+                found.append(first[i])
+            elif found and holds(base[i:i + 1], found[-1] + 1):
+                found.append(found[-1] + 1)
+        return found or None
+
+    def lesson(c, d):
+        """The lines c to d of the agent's text, and the rest of the lessons they are in, by heading."""
+        while c < d and not new[c].strip():
+            c += 1
+        heads = [i for i, line in enumerate(new) if line.startswith('#')]
+        return max([i for i in heads if i <= c], default=c), min([i for i in heads if i >= d], default=len(new) if heads else d)
+
+    codes = difflib.SequenceMatcher(None, base, new, autojunk=False).get_opcodes()
+    kept = {c + i: a + i for tag, a, b, c, d in codes if tag == 'equal' for i in range(b - a)}  # new line: approved line
+
+    def certain(i):
+        return start or first is not None and first[i] == last[i]
+
+    gone, inserted, whole, stayed = set(), {}, [], False
+    for tag, a, b, c, d in codes:
         if tag == 'equal':
-            here = here if at is None else at + b - a
             continue
-        added += changed[c:d]
-        if at is not None:
-            del kept[at:at + b - a]
-            here = at
-        elif any(line.strip() and line in kept for line in approved[a:b]):
-            stayed = True
-    return (kept if find(added) is not None else kept + added), stayed
+        found = places(a, b) if b > a else None
+        if c == d:  # only a removal
+            gone.update(found or [])
+            stayed = stayed or not found
+            continue
+        # The lines it kept of the same lesson are where they were, or the lesson goes in as a whole:
+        # a new one may share lines with an approved one that the review branch doesn't have.
+        s, e = lesson(c, d)
+        inside = all(certain(kept[i]) for i in range(s, e) if i in kept and new[i].strip())
+        at = found[0] if found else None
+        if a == b and a and certain(a - 1):
+            at = first[a - 1] + 1
+        elif a == b == 0 and start:
+            at = 0
+        if inside and at is not None and b < len(base):
+            gone.update(found or [])
+            if not holds(new[c:d], at):
+                inserted.setdefault(at, []).extend(new[c:d])
+        elif inside and (found or a == b) and not any(i in kept for i in range(s, e) if i >= c):
+            gone.update(found or [])
+            whole.append((c, d))  # at the end, after the lessons that wait
+        else:
+            stayed = stayed or b > a
+            whole.append((s, e))
+    appended, done = [], 0
+    for s, e in sorted(whole):
+        part, done = new[max(s, done):e], max(e, done)
+        if part and not any(holds(part, i) for i in range(len(old))):  # or the same lesson waits already
+            appended += part
+    result = []
+    for i, line in enumerate(old):
+        result += inserted.get(i, [])
+        if i not in gone:
+            result.append(line)
+    return ''.join(result + inserted.get(len(old), []) + appended), stayed
 
 
 class Refused(Exception):
@@ -507,41 +585,6 @@ class Vault:
             raise Refused(f'{self.file} is over {LESSONS_FILE_MAX_BYTES} bytes')
         return lessons_body(self.call('cat-file', 'blob', name))
 
-    def merge(self, waiting, approved, changed):
-        """What the agent changed in the approved lessons, made to the ones waiting for review.
-
-        Where both changed the same place, the waiting lessons stay whole, less the lines the agent
-        removed, and its new lines follow them. (git's own --union interleaves two lessons that
-        share some lines, and brings back a removed line that has a waiting lesson beside it.)
-        """
-        names, size = [], 64
-        while any(line.startswith(c * size) for c in '<|=>' for body in (waiting, approved, changed)
-                  for line in body.split('\n')):
-            size += 1
-        for name, body in (('waiting', waiting), ('approved', approved), ('changed', changed)):
-            (self.path / name).write_bytes(body.encode())
-            names.append(name)
-        result = self.git('merge-file', '-p', '-q', '--diff3', f'--marker-size={size}', *names, cwd=self.path)
-        if not 0 <= result.returncode < 124:  # the number of conflicts; 124 is this step's timeout
-            raise RuntimeError('git merge-file failed in the vault')
-        merged, block, side, stayed = [], None, 0, False
-        for line in lines(result.stdout.decode()):
-            if line.startswith('<' * size):
-                block, side = [[], [], []], 0
-            elif line.startswith('|' * size) or line.startswith('=' * size):
-                side += 1
-            elif line.startswith('>' * size):
-                text, left = both(*block)
-                merged, block, stayed = merged + text, None, stayed or left
-            else:
-                (merged if block is None else block[side]).append(line)
-        if stayed:
-            print('hatchward/learn: lessons: the review branch changed a passage the agent removed; it stays',
-                  file=sys.stderr)
-            if ''.join(merged) == waiting:
-                raise Refused('none of the change could be made to the review branch')
-        return ''.join(merged)
-
     def commit(self, content, message):
         """A commit on the tip that changes the lessons file and nothing else."""
         name = self.call('hash-object', '-w', '--stdin', input=content.encode()).decode().strip()
@@ -610,9 +653,14 @@ def finish_docs(git, approved, args):
             if reason is not None:
                 break
             waiting = vault.lessons()
-            merged = changed if waiting is None else vault.merge(waiting, approved, changed)
+            merged, stayed = (changed, False) if waiting is None else merge_lessons(waiting, approved, changed)
+            if stayed:
+                print('hatchward/learn: lessons: the agent removed or reworded a passage that the review branch has '
+                      'changed too; the review branch keeps its own', file=sys.stderr)
             if waiting is not None and merged.strip() == waiting.strip():
-                return {'state': 'unchanged'}  # the same lesson waits for review already
+                if stayed:
+                    raise Refused('nothing of the change could be made to the review branch')
+                return {'state': 'unchanged'}  # the same change waits for review already
             size, most = len(merged.encode()), workload.LESSONS_MAX_BYTES
             if len(merged.strip().encode()) > most and size >= len((waiting or '').encode()):
                 raise Refused(f'{args["--docs-file"]} would hold more than the {most} bytes a run reads')

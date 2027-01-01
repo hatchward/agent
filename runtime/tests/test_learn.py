@@ -707,8 +707,8 @@ printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"
         approved, waiting = '## A\na1\na2\n', '## A\na1\nreworded\n## B\na1\nb\n'
         self.assertEqual(self.merged(approved, waiting, ''), ('push_failed', waiting))
         self.assertEqual(self.merged(approved, waiting, 'New\n'), ('pushed', waiting + 'New\n'))
-        # Gone from the review branch already: nothing is left to do, and the other lesson is not touched.
-        self.assertEqual(self.merged('## A\na1\n', '## B\nb\n', ''), ('unchanged', '## B\nb\n'))
+        self.assertIn('the review branch keeps its own', self.stderr)
+        self.assertEqual(self.merged('Use npm\n', 'Use npm v9\n', ''), ('push_failed', 'Use npm v9\n'))
 
     def test_a_lesson_that_waits_already_is_not_added_again(self):
         self.assertEqual(self.merged('A\n', 'A\nX\nN\n', 'A\nN\n'), ('unchanged', 'A\nX\nN\n'))
@@ -979,6 +979,33 @@ class HelperTests(unittest.TestCase):
             escaping = {n for n in ('d/up', 'chained', 'absolute', 'plain', 'byname', 'fine', 'loop', 'README.md')
                         if module.escapes(root, n)}
             self.assertEqual(escaping, {'chained', 'absolute', 'plain', 'byname'})
+
+    def test_a_line_of_a_waiting_lesson_is_never_taken_for_one_the_agent_removed(self):
+        merge = module.merge_lessons
+        cases = [  # approved, waiting, what the agent left, the result, whether something stayed
+            ('## A\na\n- run\n', '## B\n- run\nb\n', '## A\na\n', '## B\n- run\nb\n', True),
+            ('## A\n- run\n', '## B\n- run\n## A\n- run\n', '## A\n', '## B\n- run\n## A\n', False),
+            ('- x\n- y\n', '- z\n- x\n- y\n- x\n- y\n', '- x\n', '- z\n- x\n- y\n- x\n- y\n', True),
+            # A new lesson shares a line with an approved one that the review branch lacks: it goes in whole.
+            ('## A\na\n**Fix**\na2\n', '## B\nb\n', '## N\nn\n**Fix**\nn2\n', '## B\nb\n## N\nn\n**Fix**\nn2\n', True),
+            ('## A\n- run\n', '## A\n- run\n## B\n- run\n', '## A\n', '## A\n## B\n- run\n', False),
+            ('## A\n- run\n', '## B\n- run\n## A\n- run\n', '', '## B\n- run\n', False),
+            ('## A\na1\na2\n', 'top\n## A\na1\nmore\na2\n', '', 'top\nmore\n', False),
+            ('a\nb\nc\n', 'a\nb\nc\nW\n', 'a\nnew\nb\nc\n', 'a\nnew\nb\nc\nW\n', False),
+        ]
+        for approved, waiting, left, result, stayed in cases:
+            with self.subTest(approved=approved, waiting=waiting, left=left):
+                self.assertEqual(merge(waiting, approved, left), (result, stayed))
+
+    def test_waiting_lessons_made_to_be_slow_to_merge_are_not(self):
+        most = module.LESSONS_FILE_MAX_BYTES
+        approved = ''.join(f'- rule {i}\n\n' for i in range(300))
+        changed = approved.replace('- rule 7', '- better 7')
+        started = time.monotonic()
+        for waiting in ('\n' * most, '<' * (most // 2) + '\n<' * (most // 4), approved + '\n' * (most - len(approved)),
+                        '\n' + approved + '\n' * (most - len(approved))):
+            module.merge_lessons(waiting, approved, changed)
+        self.assertLess(time.monotonic() - started, 15)
 
     def test_a_path_that_is_not_utf8_is_never_listed(self):
         self.assertTrue(module.utf8('a/CLAUDE.md'))

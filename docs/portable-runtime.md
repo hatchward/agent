@@ -320,7 +320,7 @@ a learn step only to an image that declares the feature.
    reach the vault can push to its `hatchward/lessons` branch, so the vault is
    never checked out and the agent is given nothing from that branch. It may
    therefore repeat a lesson that already waits there. A file or a symlink where
-   the lessons' folder belongs, or anything but a regular file of at most 1 MiB
+   the lessons' folder belongs, or anything but a regular file of at most 128 KiB
    at the file's own path, on either branch, is `unreachable` with reason
    `rejected` until a person repairs the branch; the code half goes ahead.
 5. **The learn agent.** `agent/learn` runs from `/workspace` with the run's
@@ -348,9 +348,11 @@ a learn step only to an image that declares the feature.
    the file as `hatchward/lessons` has it (or the docs branch, before that
    exists): one commit that holds only the lessons file, as a regular file with
    its `project` and `stage` front matter rewritten, pushed without force for a
-   person to merge. Where the change and the lessons already waiting there touch
-   the same place, the waiting ones stay, less the lines the agent removed, and
-   the agent's new lines follow them. When the branch moves
+   person to merge. New lessons follow the ones already waiting there. A passage
+   the agent removed or reworded is taken out only where its place in that file
+   is certain; otherwise the branch keeps its own, the log says so, and with
+   nothing else to push it is `push_failed`, `rejected`. A review branch that is
+   behind the docs branch stays behind: merge it with a merge commit. When the branch moves
    under it, the merge is done again on the new tip and pushed, up to 3 times.
    A file that would hold more than the 32 KiB a run reads is not pushed
    (`push_failed`, `rejected`), unless the change makes it shorter: a full

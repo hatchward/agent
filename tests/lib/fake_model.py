@@ -11,7 +11,8 @@ import json
 import sys
 
 PORT, LOG, LESSONS = int(sys.argv[1]), sys.argv[2], sys.argv[3]
-RUN = [('Bash', {'command': 'sleep 987', 'description': 'Run a long command'})]
+# Not `sleep`: with that the pinned version went on to the next step at once.
+RUN = [('Bash', {'command': 'tail -f /dev/null', 'description': 'Run a long command'})]
 LEARN = [('Read', {'file_path': LESSONS}),
          ('Edit', {'file_path': LESSONS, 'old_string': 'Approved lesson.', 'new_string': 'Approved lesson.\nA new lesson.'})]
 
