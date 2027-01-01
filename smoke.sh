@@ -3,6 +3,7 @@
 # and the runner launch them and checks the contract from the outside.
 #
 #   ./smoke.sh <base image> <claude image> <opencode image> <goose image>
+#              <codex image> <grok image> <gemini image> <aider image>
 #
 # Needs a Docker daemon with bridge networking and NET_ADMIN available (any
 # Linux host, GitHub's ubuntu runners, Docker Desktop), python3 on the host
@@ -18,6 +19,10 @@ base="${1:?base image}"
 claude="${2:?claude image}"
 opencode="${3:?opencode image}"
 goose="${4:?goose image}"
+codex="${5:?codex image}"
+grok="${6:?grok image}"
+gemini="${7:?gemini image}"
+aider="${8:?aider image}"
 
 # Every container run sends its stderr to $last_stderr; a failing check, or a
 # command that exits non-zero under set -e, prints it so CI shows the cause.
@@ -1163,6 +1168,40 @@ for layer in "opencode:$opencode" "goose:$goose"; do
   contains "$out_stage" "You are this task's developer, working unattended" "$cli developer role text"
   contains "$out_stage" "## How to finish" "$cli how to finish"
   pass "$cli layer: CLI present, credential guard, workflow stage prompt, headless run reaches its failure ($out)"
+done
+
+# The single-provider layers and Aider: the same checks, each with its own key
+# and model.
+for layer in "codex:$codex:OPENAI_API_KEY:gpt-5-smoke-invalid" \
+  "grok:$grok:XAI_API_KEY:grok-smoke-invalid" \
+  "gemini:$gemini:GEMINI_API_KEY:gemini-2.5-flash" \
+  "aider:$aider:ANTHROPIC_API_KEY:anthropic/claude-haiku-4-5"; do
+  # cli:image:KEY:model, where the image reference has its own colon.
+  cli="${layer%%:*}" rest="${layer#*:}"
+  model="${rest##*:}"; rest="${rest%:*}"
+  key="${rest##*:}" image="${rest%:*}"
+  out="$(docker run --rm "${CAPS[@]}" "$image" "$cli" --version 2>"$last_stderr")"
+  [ -n "$out" ] || fail "$cli --version printed nothing"
+  code=0
+  docker run --rm "${CAPS[@]}" -e AGENT_REPO=octocat/Hello-World -e AGENT_PROMPT=hello \
+    "$image" >"$tmp/out-$cli" 2>"$last_stderr" || code=$?
+  [ "$code" -eq 2 ] || fail "$cli: expected exit 2 without a credential, got $code"
+  contains "$(cat "$last_stderr")" "agent/$cli: no model credential" "$cli credential guard"
+  code=0
+  timeout 300 docker run --rm "${CAPS[@]}" -e AGENT_REPO=octocat/Hello-World -e AGENT_PROMPT=hello \
+    -e AGENT_MODEL="$model" -e "$key=smoke-invalid" "$image" \
+    >"$tmp/out-$cli" 2>"$last_stderr" || code=$?
+  case "$code" in
+    0|2|124)
+      tail -n 30 "$tmp/out-$cli" >&2
+      fail "$cli: expected the provider to reject the key, got exit $code" ;;
+  esac
+  ! grep -qF "FATAL" "$last_stderr" || fail "$cli: the run failed before the CLI started"
+  # What the CLI said on the way down: a rejected flag also exits non-zero.
+  { tail -n 5 "$tmp/out-$cli"; tail -n 5 "$last_stderr"; } | sed "s/^/smoke:   $cli: /"
+  labels="$(docker image inspect "$image" --format '{{index .Config.Labels "org.hatchward.agent.features"}}')"
+  case ",$labels," in *,workflow-outcome,*) ;; *) fail "$cli lacks workflow-outcome: $labels";; esac
+  pass "$cli layer: CLI present, credential guard, headless run reaches its failure ($out)"
 done
 
 echo "smoke: all checks passed"

@@ -2,6 +2,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 
+const HARNESSES = ["opencode", "goose", "codex", "grok", "gemini", "aider"];
 const workflowPath = join(import.meta.dir, "../.github/workflows/ci.yml");
 
 type Step = {
@@ -57,8 +58,8 @@ test("build-smoke loads every image into the daemon and hands exactly those tags
   expect(String(claude?.with?.["build-args"]).trim()).toBe(
     `BASE_IMAGE=${baseTag}`,
   );
-  expect(others).toHaveLength(2);
-  for (const [i, name] of ["opencode", "goose"].entries()) {
+  expect(others).toHaveLength(6);
+  for (const [i, name] of HARNESSES.entries()) {
     const step = others[i];
     expect(step?.with?.file).toBe(`${name}/Dockerfile`);
     expect(step?.with?.push).toBe(false);
@@ -98,7 +99,7 @@ test("publish runs only on release tags, after check and build-smoke, and pins t
   expect(String(claude?.with?.["build-args"]).trim()).toBe(
     "BASE_IMAGE=${{ env.IMAGE }}@${{ steps.base.outputs.digest }}",
   );
-  for (const name of ["opencode", "goose"]) {
+  for (const name of HARNESSES) {
     const step = builds(job as Job).find(
       (s) => s.with?.file === `${name}/Dockerfile`,
     );

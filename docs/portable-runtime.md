@@ -208,7 +208,8 @@ lets a run work one stage of a board workflow and report one outcome, which
 Hatchward applies to the ticket (core's workflow stages spec, §4.3, §4.4, §6.2).
 The runner rejects a workflow offer whose cached image lacks the feature, so an
 older image never takes one. No contract bump: the feature is the gate.
-The OpenCode and Goose images declare it too. They get steps 1–3, with role
+The OpenCode, Goose, Codex, Grok, Gemini CLI and Aider images declare it too.
+They get steps 1–3 (Aider's CMD does the branch and the report itself), with role
 texts from `roles/` that name no riprap skill; steps 4–6 are the Claude image's.
 
 1. **The stage.** The manifest carries an optional `workflow` object only when

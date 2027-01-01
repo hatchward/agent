@@ -12,6 +12,10 @@ All notable changes to the agent images are documented here. Format follows
   with a headless CMD that takes `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or
   `OPENROUTER_API_KEY`. Both declare `workflow-outcome`, with role texts that need no
   riprap.
+- `:codex` (Codex CLI 0.180.0), `:grok` (Grok CLI 1.0.122), `:gemini` (Gemini CLI
+  0.74.1) and `:aider` (Aider 0.86.2), each with a headless CMD and
+  `workflow-outcome`. Aider runs no commands of its own, so its CMD pushes the
+  branch, opens the pull request and reports the outcome.
 
 ### Security
 - Learn: nothing on the vault's `hatchward/lessons` branch, which any run can write and nobody
