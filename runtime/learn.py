@@ -26,6 +26,7 @@ and against the agent's leftovers, not a boundary: git and gh run from the
 system's own directories, with git configuration this step writes, and every
 checkout's .git/config is put back before the step's own git commands run.
 """
+import collections
 import difflib
 import json
 import os
@@ -62,8 +63,9 @@ LESSONS_SECONDS = 40
 LESSONS_PUSH_TRIES = 4  # the first push and up to 3 retries, each on the remote branch as it is then
 HEADING = re.compile(r'#{1,6}[ \t]')
 BLOCK_HEADING = '# From another run'
-DIFF_MAX = 200_000  # lines times lines: past it, all between the first and the last change is taken as added
-JOIN_LINES = 10
+DIFF_MAX = 100_000  # pairs of equal lines that aren't blank: past it, all between the first and the last change is taken as added
+LIST_ITEM = re.compile(r'\s*([-*+]|\d+[.)])\s')
+NEAR_LINES = 10  # how far a piece of the agent's text may grow, and how close two are to be one
 PARENT_LINES = 100
 LESSONS_FILE_MAX_BYTES = 128 * 1024  # a longer file is refused unread; a run reads workload.LESSONS_MAX_BYTES of it
 PROMPT_MAX_BYTES = 64 * 1024
@@ -439,17 +441,27 @@ def block_of(approved, changed):
     end = len(os.path.commonprefix([old[start:][::-1], new[start:][::-1]]))
     old, last = old[start:len(old) - end], len(new) - end
     found = [(start, last)]
-    if len(old) * (last - start) <= DIFF_MAX:
-        codes = difflib.SequenceMatcher(None, old, new[start:last], autojunk=False).get_opcodes()
+    counts = collections.Counter(old), collections.Counter(new[start:last])
+    if sum(count * counts[1][line] for line, count in counts[0].items() if line.strip()) <= DIFF_MAX:
+        codes = difflib.SequenceMatcher(lambda line: not line.strip(), old, new[start:last], autojunk=False).get_opcodes()
         found = [(start + a, start + b) for tag, _, _, a, b in codes if tag in ('insert', 'replace')]
+    # A diff can take a line of a new lesson for the same line of an old one. It is then next to the
+    # piece in the agent's text. With nothing taken out, the old one is there as well, so a line that
+    # is there once is certain. Otherwise any line could be one of them, up to the next lesson.
+    times, removed = collections.Counter(new), only_in(approved, changed)
+
+    def unsure(line):
+        return not line.strip() or times[line] > 1 or removed and not HEADING.match(line)
+
     pieces = []
     for a, b in found:
-        # A new lesson that starts like the next one: a diff takes its first lines for the next one's.
-        size = b - a
-        while a and b - a < 2 * size and new[a - 1] == new[a - 1 + size]:
+        first = next((line for line in new[a:b] if line.strip()), '')
+        low, high = max(0, a - NEAR_LINES), min(len(new), b + NEAR_LINES)
+        while a > low and unsure(new[a - 1]) and not (HEADING.match(first) and times[first] == 1):
             a -= 1
-        # Lessons share lines like `**Fix**`: a few between two pieces belong to the new one.
-        while pieces and a - pieces[-1][1] <= JOIN_LINES:
+        while b < high and unsure(new[b]):
+            b += 1
+        while pieces and a - pieces[-1][1] <= NEAR_LINES:
             a = min(a, pieces.pop()[0])
         pieces.append((a, b))
     heads = [None]  # for each line, the last heading before it
@@ -472,15 +484,17 @@ def block_of(approved, changed):
 
 
 def parents(new, at, stop):
-    """The lines just above that the line `at` belongs to: less indented, or ending in a colon."""
+    """The lines just above that the line `at` belongs to: less indented, or what introduces the list."""
     def indent(line):
         return len(line) - len(line.lstrip())
 
-    found, depth = [], indent(new[at])
+    found, depth, listed = [], indent(new[at]), LIST_ITEM.match(new[at])
     for line in reversed(new[max(stop, at - PARENT_LINES):at]):
-        if not line.strip() or HEADING.match(line):
+        if HEADING.match(line) or not line.strip() and not listed:
             break
-        intro = line.rstrip().endswith(':') and not re.match(r'\s*([-*+]|\d+[.)])\s', line)
+        if not line.strip():
+            continue
+        intro = not LIST_ITEM.match(line) and (listed or line.rstrip().endswith(':'))
         if indent(line) < depth or intro and indent(line) == depth:
             found.insert(0, line)
             depth = indent(line)
@@ -501,7 +515,8 @@ def what_a_run_reads(data):
 
 def plain_front_matter(data):
     """Whether a lessons file has nothing but the names this step writes before its lessons."""
-    return bool(re.match(rb'(?!---\r?\n)|---\r?\n((project|stage): .*\r?\n)*---(\r?\n|$)', data))
+    data = data.replace(b'\0', b'').replace(b'\r\n', b'\n').replace(b'\r', b'\n')  # as lessons_body
+    return bool(re.match(rb'(?!---\n)|---\n((project|stage): [^\n]*\n)*---(\n|$)', data))
 
 
 class Refused(Exception):

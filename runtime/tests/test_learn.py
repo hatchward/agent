@@ -678,7 +678,7 @@ printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"
         code, result = self.learn(actions='printf "1.\\nThree.\\n" > "$HATCHWARD_LESSONS_FILE"')
         self.assertEqual(result['docs'], {'state': 'pushed'}, self.stderr)
         self.assertEqual(self.f.show(self.f.vault, f'hatchward/lessons:{LESSONS}'),
-                         'One.\nTwo.\nThree.\nWaiting.\n\n# From another run\n\n1.\n')
+                         'One.\nTwo.\nThree.\nWaiting.\n\n# From another run\n\n1.\nThree.\n')
 
     def joined(self, approved, waiting, left):
         """The docs result, and the review branch's lessons file, after an agent given `approved` leaves `left`."""
@@ -711,7 +711,7 @@ printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"
         self.assertIn('the agent added nothing', self.stderr)
         self.assertEqual(self.joined('A\nWRONG\n', waiting, ''), ({'state': 'push_failed', 'reason': 'rejected'}, waiting))
         result, file = self.joined('A\nWRONG\n', waiting, 'A\nRight\n')
-        self.assertEqual((result, file), ({'state': 'pushed'}, waiting + b'\n# From another run\n\nRight\n'))
+        self.assertEqual((result, file), ({'state': 'pushed'}, waiting + b'\n# From another run\n\nA\nRight\n'))
         self.assertIn('the old ones stay', self.stderr)
         self.assertEqual(self.joined('A\n', waiting, 'A\n'), ({'state': 'unchanged'}, waiting))
 
@@ -722,7 +722,7 @@ printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"
                 self.assertEqual(self.joined('A\n', waiting, 'A\nNew.\n'), ({'state': 'pushed'}, waiting))
         # The same words in somebody's lesson are not the agent's change.
         result, file = self.joined('## A\na\n', b'## A\na\n## B\n- run\n', '## A\na\n- run\n')
-        self.assertEqual(file, b'## A\na\n## B\n- run\n\n# From another run\n\n## A\n\n- run\n')
+        self.assertEqual(file, b'## A\na\n## B\n- run\n\n# From another run\n\n## A\n\na\n- run\n')
 
     def test_the_limit_is_on_what_a_run_reads_of_the_file(self):
         most = module.workload.LESSONS_MAX_BYTES
@@ -734,8 +734,10 @@ printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"
         self.assertEqual(self.joined('A\n', waiting, 'A\nN\n\n---\nM\n'), ({'state': 'push_failed', 'reason': 'rejected'}, waiting))
 
     def test_something_in_the_front_matter_waits_too(self):
-        waiting = b'---\nW waits\n---\nA\n'
-        self.assertEqual(self.joined('A\n', waiting, 'A\nN\n'), ({'state': 'pushed'}, waiting + b'\n# From another run\n\nN\n'))
+        for waiting in (b'---\nW waits\n---\nA\n', b'---\rW waits\r---\rA\r\n', b'-\0--\nW waits\n---\nA\n'):
+            with self.subTest(waiting=waiting):
+                self.assertEqual(self.joined('A\n', waiting, 'A\nN\n'),
+                                 ({'state': 'pushed'}, waiting + b'\n# From another run\n\nN\n'))
 
     def test_blank_lines_alone_are_no_change(self):
         self.assertEqual(self.joined('A\nB\n', b'A\nB\nW\n', 'A\n\nB\n'), ({'state': 'unchanged'}, b'A\nB\nW\n'))
@@ -1020,21 +1022,25 @@ class HelperTests(unittest.TestCase):
             self.assertEqual(escaping, {'chained', 'absolute', 'plain', 'byname'})
 
     def test_the_block_is_what_the_agent_added_under_the_heading_it_had(self):
+        far = ''.join(f'{i}\n' for i in range(40))
         cases = [  # approved, what the agent left, the block below its own heading
             # Cases from the reviews of earlier merges, which went by the waiting text.
             ('## A\na\n- run\n', '## A\na\n', None),
             ('## A\nUse npm\n', '## A\nUse bun\n', '## A\n\nUse bun\n'),
             ('## DB\n- never by hand\n', '## DB\n- never by hand\n- except in staging\n', '## DB\n\n- except in staging\n'),
             ('## A\na1\n## C\nc\n', '## A\na1\n## N\nn\n## C\nc\n', '## N\nn\n'),
-            ('## A\na\n', '## A\na\n- a2\n# N\nn\n', '## A\n\n- a2\n# N\nn\n'),
+            ('## A\na\n', '## A\na\n- a2\n# N\nn\n', '## A\n\na\n- a2\n# N\nn\n'),
             ('**A**\na\n', '**A**\na\na2\n', 'a2\n'),
             # A new lesson that shares lines with the one it replaces is whole.
             ('## A\na\n\n**Fix**\n\na2\n', '## N\nn\n\n**Fix**\n\nn2\n', '## N\nn\n\n**Fix**\n\nn2\n'),
             # Two lessons: each piece under its own heading.
-            ('## A\na\n' + '1\n' * 9 + '## B\nb\n', '## A\na!\n' + '1\n' * 9 + '## B\nb\nb2\n', '## A\n\na!\n\n## B\n\nb2\n'),
+            ('## A\na\n' + far + '## B\nb\n', '## A\na!\n' + far + '## B\nb\nb2\n',
+             '## A\n\na!\n' + far[:20] + '\n## B\n\nb\nb2\n'),
             # Close together, they come as they stand.
             ('## A\na\n1\n2\n3\n## B\nb\n', '## A\na!\n1\n2\n3\n## B\nb\nb2\n', '## A\n\na!\n1\n2\n3\n## B\nb\nb2\n'),
             # The line above that says what the piece is about goes with it.
+            ('Never do these:\n\n- a\n- b\n', 'Never do these:\n\n- a\n- b\n- c\n', 'Never do these:\n- c\n'),
+            ('**Never do these**\n- a\n', '**Never do these**\n- a\n- c\n', '**Never do these**\n- c\n'),
             ('Never do these:\n- a\n', 'Never do these:\n- a\n- c\n', 'Never do these:\n- c\n'),
             ('- x\n  - y\n    1\n', '- x\n  - y\n    1\n    2\n', '- x\n  - y\n    2\n'),
             # An earlier block that a person approved.
@@ -1043,7 +1049,7 @@ class HelperTests(unittest.TestCase):
             ('# Title\n\n## A0\n\n### Sub\n### Sub\n**Fix**\n', '# Title\n\n## A0\n\n### Sub\n### Sub\n', None),
             ('# Title\n\n## A0\n\n### Sub\n### Sub\n', '# Title\n\n## A0\n\n### Sub\n\n', None),
             # A wrong guess at the heading is a wrong label, and nothing else.
-            ('## A\n```\n# x\n```\n', '## A\n```\n# x\n```\nn\n', '# x\n\nn\n'),
+            ('## A\n```\n# x\n```\n', '## A\n```\n# x\n```\nn\n', '# x\n\n```\nn\n'),
             ('', 'n', 'n\n'), ('a\n', 'a\n\n\n', None),
         ]
         # A new lesson that starts like the one below it, which a diff takes for the start of that one.
@@ -1079,11 +1085,21 @@ class HelperTests(unittest.TestCase):
             new, at = lesson().replace('**Fix**', f'**Fix {seed}**'), pick.randint(0, len(lessons))
             with self.subTest(seed=seed):
                 self.assertIn(new, module.block_of(''.join(lessons), ''.join(lessons[:at] + [new] + lessons[at:])))
+                # With an edit far above and one far below, so that no common start or end helps.
+                far = ''.join(f'{i}\n' for i in range(15))
+                self.assertIn(new, module.block_of(far + ''.join(lessons) + far,
+                                                   'top\n' + far + ''.join(lessons[:at] + [new] + lessons[at:]) + far + 'end\n'))
+
+    def test_small_edits_of_a_long_file_make_a_small_block(self):
+        text = ''.join(f'- Lesson {i}, which takes some words to say.\n\n' for i in range(450))
+        self.assertEqual(module.block_of(text, 'First.\n' + text + 'Last.\n'), '# From another run\n\nFirst.\n\nLast.\n')
 
     def test_an_agents_file_made_to_be_slow_to_compare_is_not(self):
         most = module.LESSONS_FILE_MAX_BYTES
         started = time.process_time()
-        for text in ('\n' * most, '- x\n' * (most // 4), 'a\n\n' * (most // 3), '<' * most, 'a\nb\n' * 499):
+        for end in (b'foo\r\n---\r\nA\r\n', b'---\r\nA\r\n', b''):
+            module.plain_front_matter(b'---\r\n' + b'project: x\r\n' * (most // 13) + end)
+        for text in ('\n' * most, ' \n\n' * (most // 3), '- x\n' * (most // 4), 'a\n\n' * (most // 3), '<' * most, 'a\nb\n' * 499):
             for approved, changed in ((text, text[1:]), (text[::-1], text), (text[:len(text) // 2], 'n\n' + text), ('', text)):
                 module.block_of(approved, changed)
         module.block_of(''.join(f'a\nx{i}\n' for i in range(600)), ''.join(f'a\ny{i}\n' for i in range(600)))

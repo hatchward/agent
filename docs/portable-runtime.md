@@ -351,7 +351,7 @@ a learn step only to an image that declares the feature.
    is the agent's, with that front matter rewritten. If anything else waits there, the whole file stays byte for
    byte, and what the agent added to the approved lessons follows it in one block
    under `# From another run`, each piece after the heading it was under and, in a
-   list, its parent, with a few unchanged lines where that keeps it whole. So a lesson
+   list, its parent, with up to ten lines around it where that keeps it whole. So a lesson
    the agent reworded is there twice, and one it took out stays, until the
    person who reviews the branch takes the old one out; the log says so. With
    nothing added it is `push_failed`, `rejected`. A block that is there already
