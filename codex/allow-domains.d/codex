@@ -1,0 +1,2 @@
+# Egress the Codex layer needs on top of allow-domains.d/base.
+api.openai.com

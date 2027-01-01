@@ -91,9 +91,9 @@ class FeatureLabelTests(unittest.TestCase):
         self.assertEqual(self.features('claude/Dockerfile'),
                          [*base, 'stream-output', 'questions', 'workflow-outcome', 'workflow-learn'])
 
-    def test_the_opencode_and_goose_layers_add_workflow_outcome_and_ship_the_shared_roles(self):
+    def test_the_other_harness_layers_add_workflow_outcome_and_ship_the_shared_roles(self):
         base = self.features('Dockerfile')
-        for name in ('opencode', 'goose'):
+        for name in ('opencode', 'goose', 'codex', 'grok', 'gemini', 'aider'):
             path = f'{name}/Dockerfile'
             self.assertEqual(self.features(path), [*base, 'workflow-outcome'])
             self.assertIn('COPY roles/ /usr/local/lib/hatchward/roles/\n', (MODULE.parents[1] / path).read_text())
