@@ -1006,6 +1006,8 @@ class HelperTests(unittest.TestCase):
              '## A\na\n- w\n## C\nc\n## N\nn\n', False),
             ('top\n', 'top\n- w\n## B\nb\n', 'top\nnew\n## N\nn\n', 'top\n- w\nnew\n## B\nb\n## N\nn\n', False),
             ('a\nb\nc\n', 'a\nb\nc\nW\n', 'a\nnew\nb\nc\n', 'a\nnew\nb\nc\nW\n', False),
+            # No newline at the end.
+            ('## A\na', '## A\na\n## W\nw', '## A\na\n## N\nn', '## A\na\n## W\nw\n## N\nn\n', False),
             # A heading in a code block is none.
             ('## A\na\n', '## A\na\n## W\nw\n', '## A\na\n## N\n```\n# x\n```\nn\n',
              '## A\na\n## W\nw\n## N\n```\n# x\n```\nn\n', False),
@@ -1018,14 +1020,14 @@ class HelperTests(unittest.TestCase):
         most = module.LESSONS_FILE_MAX_BYTES
         approved = ''.join(f'- rule {i}\n\n' for i in range(300))
         changed = approved.replace('- rule 7', '- better 7')
-        started = time.monotonic()
+        started = time.process_time()
         for waiting in ('\n' * most, '<' * (most // 2) + '\n<' * (most // 4), approved + '\n' * (most - len(approved)),
                         '\n' + approved + '\n' * (most - len(approved))):
             module.merge_lessons(waiting, approved, changed)
         for text in ('\n' * most, '- x\n' * (most // 4), '# x\n' * (most // 4), '- x\n\n' * (most // 5)):
             module.merge_lessons(text, text[::2], text[:most // 2])
             module.merge_lessons(text + 'w\n', text, changed)
-        self.assertLess(time.monotonic() - started, 15)
+        self.assertLess(time.process_time() - started, 15)
 
     def test_a_path_that_is_not_utf8_is_never_listed(self):
         self.assertTrue(module.utf8('a/CLAUDE.md'))

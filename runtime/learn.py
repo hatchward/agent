@@ -410,8 +410,8 @@ def lessons_body(data):
 
 
 def lines(text):
-    """Split at newlines alone, each kept: str.splitlines() also splits at a form feed and others."""
-    return re.findall(r'[^\n]*\n', text)
+    """Split at newlines alone, one after each line: str.splitlines() also splits at a form feed and others."""
+    return [line + '\n' for line in text.removesuffix('\n').split('\n')] if text else []
 
 
 def marked(text):
