@@ -722,6 +722,10 @@ printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"
                 self.assertEqual(result['docs'], {'state': 'pushed'}, self.stderr)
                 self.assertEqual(self.f.show(bare, f'hatchward/lessons:{LESSONS}'), head + lessons)
 
+    def test_an_approved_file_that_starts_with_a_rule_still_gets_front_matter(self):
+        result, file = self.joined('---\nIntro\n', b'---\nIntro\n', '---\nproject: Shop\nstage: Build\n---\n---\nIntro\n## N\n\n---\nend\n')
+        self.assertEqual((result, file), ({'state': 'pushed'}, b'---\nproject: Shop\nstage: Build\n---\n---\nIntro\n## N\n\n---\nend\n'))
+
     def test_lessons_approved_while_the_agent_ran_are_not_undone(self):
         self.f.commit(self.f.vault, 'main', f'mkdir -p hatchward/lessons/p1; printf "A\\n" > {LESSONS}')
         change = self.meanwhile(f'printf "Approved since.\\n" >> {LESSONS}').replace('-b hatchward/lessons', '-b main').replace('HEAD:hatchward/lessons', 'HEAD:main')
@@ -751,8 +755,10 @@ printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"
                          ({'state': 'pushed'}, waiting + b'\n# From another run\n\n## N\n'))
         self.assertNotIn('look for repeats', self.stderr)
         for left in ('', '\n \n'):
-            self.assertEqual(self.joined('A\nWRONG\n', waiting, left), ({'state': 'push_failed', 'reason': 'rejected'}, waiting))
-            self.assertIn('the agent left no lessons', self.stderr)
+            for others in (waiting, waiting + b'\n# From another run\n\n## X\n'):
+                with self.subTest(left=left, others=others):
+                    self.assertEqual(self.joined('A\nWRONG\n', others, left), ({'state': 'push_failed', 'reason': 'rejected'}, others))
+                    self.assertIn('the agent left no lessons', self.stderr)
         self.assertEqual(self.joined('A\n', waiting, 'A\n'), ({'state': 'unchanged'}, waiting))
 
     def test_what_waits_is_never_compared_with_the_agents_text(self):
@@ -810,6 +816,7 @@ printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"
         waiting = b'A\n' + b'w' * (module.workload.LESSONS_MAX_BYTES - 20) + b'\n'
         self.assertEqual(self.joined('A\n', waiting, 'A\nNew.\n'), ({'state': 'push_failed', 'reason': 'rejected'}, waiting))
         self.assertIn('bytes a run reads', self.stderr)
+        self.assertNotIn('look for repeats', self.stderr)  # nothing was added
 
     def test_a_path_in_the_wrong_place_stops_the_lessons_and_not_the_code(self):
         outside = self.f.root / 'outside'

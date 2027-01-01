@@ -349,7 +349,7 @@ a learn step only to an image that declares the feature.
 7. **The lessons.** One commit that holds only the lessons file, as a regular
    file, on `hatchward/lessons` (or the docs branch, before that exists), pushed
    without force for a person to merge. If that branch's file is still the
-   approved one, the file is the agent's, with `project` and `stage` rewritten;
+   approved one, or isn't there, the file is the agent's, with `project` and `stage` rewritten;
    front matter with anything else in it is kept as a person approved it. If
    the two files differ in anything but a last newline, other changes wait:
    the whole file stays byte for byte, and one block follows it under
@@ -359,8 +359,8 @@ a learn step only to an image that declares the feature.
    are there twice, and ones it reworded or took out stay above, until the
    person who reviews the branch sorts that out; the log says so. The agent's
    own front matter is left out, and a change to it is logged. A block that is
-   there already counts as `pushed`; an agent that left no lessons at all is
-   `push_failed`, `rejected`. A review branch that is behind the docs branch
+   there already counts as `pushed`; an agent that left an empty file while
+   others wait is `push_failed`, `rejected`, and one that deleted it `unchanged`. A review branch that is behind the docs branch
    stays behind: merge it with a merge commit. When the branch moves meanwhile,
    all this is done again on the new tip, up to 3 times.
    A file that would hold more than the 32 KiB a run reads is not pushed

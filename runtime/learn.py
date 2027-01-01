@@ -606,20 +606,17 @@ def finish_docs(git, approved, args):
             waiting = vault.lessons()
             body = lessons_body(waiting or b'')
             if waiting is None or waiting.removesuffix(b'\n') == file.removesuffix(b'\n'):
-                head = front_matter(args)
+                head, repeats = front_matter(args), False
                 if waiting and not plain_front_matter(waiting):  # a person approved more than the names
-                    head = normal(waiting).removesuffix(body)
+                    head = normal(waiting).removesuffix(body) or head
                 content = (head + changed).encode()
+            elif not changed.strip() and body != changed:
+                raise Refused('the agent left no lessons, and nothing is taken out while other changes wait')
             elif body == changed or has_block(body, block):
                 print('hatchward/learn: lessons: the same change waits for review already', file=sys.stderr)
                 return {'state': 'pushed'}
             else:
-                if not changed.strip():
-                    raise Refused('the agent left no lessons, and nothing is taken out while other changes wait')
-                if whole and approved:
-                    print('hatchward/learn: lessons: other changes wait for review, and the agent did more than add '
-                          'lessons under a heading at the end, so its whole file is added: look for repeats', file=sys.stderr)
-                content = with_block(waiting, block)
+                content, repeats = with_block(waiting, block), bool(whole and approved)
                 if not what_a_run_reads(content).startswith(what_a_run_reads(waiting)):
                     raise Refused(f'the front matter of {args["--docs-file"]} on {LESSONS_BRANCH} has no end')
             most = workload.LESSONS_MAX_BYTES
@@ -627,12 +624,15 @@ def finish_docs(git, approved, args):
                 raise Refused(f'{args["--docs-file"]} would hold more than the {most} bytes a run reads')
             commit = vault.commit(content, message)
             pushed = vault.push(commit)
-            if pushed.returncode == 0:
+            reason = None if pushed.returncode == 0 else workload.failure_class(pushed.stderr)
+            if reason not in (None, 'rejected') and vault.fetch(LESSONS_BRANCH) is None and vault.tip == commit:
+                reason = None  # only the answer was lost
+            if reason is None:
+                if repeats:
+                    print('hatchward/learn: lessons: other changes wait for review, and the agent did more than add '
+                          'lessons under a heading at the end, so its whole file was added: look for repeats', file=sys.stderr)
                 return {'state': 'pushed'}
-            reason = workload.failure_class(pushed.stderr)
             if reason != 'rejected':
-                if vault.fetch(LESSONS_BRANCH) is None and vault.tip == commit:
-                    return {'state': 'pushed'}  # only the answer was lost
                 break
     return {'state': 'push_failed', 'reason': reason}
 
