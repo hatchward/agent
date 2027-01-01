@@ -348,10 +348,12 @@ a learn step only to an image that declares the feature.
    the file as `hatchward/lessons` has it (or the docs branch, before that
    exists): one commit that holds only the lessons file, as a regular file with
    its `project` and `stage` front matter rewritten, pushed without force for a
-   person to merge. New lessons follow the ones already waiting there. A passage
-   the agent removed or reworded is taken out only where its place in that file
-   is certain; otherwise the branch keeps its own, the log says so, and with
-   nothing else to push it is `push_failed`, `rejected`. A review branch that is
+   person to merge. New lessons follow the ones already waiting there. A lesson,
+   which is a heading and all under it, goes in or comes out whole: one the
+   agent removed or reworded comes out only if the branch has it word for word.
+   Otherwise the branch keeps its own beside the new one, the log says so, and
+   with nothing else to push it is `push_failed`, `rejected`. Lines before the
+   first such heading go one by one. A review branch that is
    behind the docs branch stays behind: merge it with a merge commit. When the branch moves
    under it, the merge is done again on the new tip and pushed, up to 3 times.
    A file that would hold more than the 32 KiB a run reads is not pushed

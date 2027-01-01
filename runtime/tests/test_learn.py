@@ -699,14 +699,14 @@ printf "New.\\n" >> "$HATCHWARD_LESSONS_FILE"
 
     def test_what_the_agent_removes_or_replaces_beside_a_waiting_lesson_is_gone(self):
         self.assertEqual(self.merged('A\nWRONG\n', 'A\nWRONG\nWaiting\n', 'A\n'), ('pushed', 'A\nWaiting\n'))
-        self.assertEqual(self.merged('Use npm\n', 'Use npm\nWaiting\n', 'Use bun\n'), ('pushed', 'Waiting\nUse bun\n'))
+        self.assertEqual(self.merged('Use npm\n', 'Use npm\nWaiting\n', 'Use bun\n'), ('pushed', 'Use bun\nWaiting\n'))
         self.assertEqual(self.merged('## A\n\na\n\n## B\n\nb\n', '## A\n\na\n\n## B\n\nb\n\n## C\n\nc\n', '## A\n\na\n'),
                          ('pushed', '## A\n\na\n\n## C\n\nc\n'))
 
     def test_a_removal_that_cannot_be_made_is_not_reported_as_unchanged(self):
         approved, waiting = '## A\na1\na2\n', '## A\na1\nreworded\n## B\na1\nb\n'
         self.assertEqual(self.merged(approved, waiting, ''), ('push_failed', waiting))
-        self.assertEqual(self.merged(approved, waiting, 'New\n'), ('pushed', waiting + 'New\n'))
+        self.assertEqual(self.merged(approved, waiting, 'New\n'), ('pushed', 'New\n' + waiting))
         self.assertIn('the review branch keeps its own', self.stderr)
         self.assertEqual(self.merged('Use npm\n', 'Use npm v9\n', ''), ('push_failed', 'Use npm v9\n'))
 
@@ -983,15 +983,32 @@ class HelperTests(unittest.TestCase):
     def test_a_line_of_a_waiting_lesson_is_never_taken_for_one_the_agent_removed(self):
         merge = module.merge_lessons
         cases = [  # approved, waiting, what the agent left, the result, whether something stayed
-            ('## A\na\n- run\n', '## B\n- run\nb\n', '## A\na\n', '## B\n- run\nb\n', True),
+            # The line it removed is in another lesson too, or in that one alone by now.
+            ('## A\na\n- run\n', '## B\n- run\nb\n', '## A\na\n', '## B\n- run\nb\n## A\na\n', False),
+            ('## A\na\n- run\n', '## A\na\n## B\n- run\nb\n', '## A\na\n', '## A\na\n## B\n- run\nb\n', True),
             ('## A\n- run\n', '## B\n- run\n## A\n- run\n', '## A\n', '## B\n- run\n## A\n', False),
-            ('- x\n- y\n', '- z\n- x\n- y\n- x\n- y\n', '- x\n', '- z\n- x\n- y\n- x\n- y\n', True),
-            # A new lesson shares a line with an approved one that the review branch lacks: it goes in whole.
-            ('## A\na\n**Fix**\na2\n', '## B\nb\n', '## N\nn\n**Fix**\nn2\n', '## B\nb\n## N\nn\n**Fix**\nn2\n', True),
-            ('## A\n- run\n', '## A\n- run\n## B\n- run\n', '## A\n', '## A\n## B\n- run\n', False),
             ('## A\n- run\n', '## B\n- run\n## A\n- run\n', '', '## B\n- run\n', False),
-            ('## A\na1\na2\n', 'top\n## A\na1\nmore\na2\n', '', 'top\nmore\n', False),
+            ('- x\n- y\n', '- x\n- z\n- y\n', '- x\n', '- x\n- z\n- y\n', True),
+            ('- x\n- y\n', '- x\n- y\n- z\n- y\n', '- x\n', '- x\n- z\n- y\n', False),
+            ('## A\n### Fix\n- r\n## C\nc\n', '## A\n## C\nc\n## B\n### Fix\n- r\n', '## A\n## C\nc\n',
+             '## A\n## C\nc\n## B\n### Fix\n- r\n', True),
+            # The same lesson changed twice: both versions, whole.
+            ('## A\na\n## B\n', '## A\na\nmore\n## B\n', '## A\nb\n## B\n', '## A\na\nmore\n## B\n## A\nb\n', True),
+            # A title that all share, or the one heading there is, starts no lesson.
+            ('# T\n- a\n- b\n', '# T\n- a\n- b\n- w\n', '# T\n- b\n- n\n', '# T\n- b\n- w\n- n\n', False),
+            ('# T\n\n', '# T\n\n## W\nw\n', '# T\n\n## N\nn\n', '# T\n\n## W\nw\n## N\nn\n', False),
+            # An edit to the last approved lesson stays in it.
+            ('## A\nUse npm\n', '## A\nUse npm\n## W\nw\n', '## A\nUse bun\n', '## A\nUse bun\n## W\nw\n', False),
+            ('## A\na\n', '## A\na\n## B\n- run\n', '## A\na\n- run\n', '## A\na\n- run\n## B\n- run\n', False),
+            # A new lesson is whole, and takes no line of another.
+            ('## A\na\n**Fix**\na2\n', '## B\nb\n', '## N\nn\n**Fix**\nn2\n', '## B\nb\n## N\nn\n**Fix**\nn2\n', False),
+            ('## A\na\n## C\nc\n', '## A\na\n- w\n## C\nc\n', '## A\na\n## N\nn\n## C\nc\n',
+             '## A\na\n- w\n## C\nc\n## N\nn\n', False),
+            ('top\n', 'top\n- w\n## B\nb\n', 'top\nnew\n## N\nn\n', 'top\n- w\nnew\n## B\nb\n## N\nn\n', False),
             ('a\nb\nc\n', 'a\nb\nc\nW\n', 'a\nnew\nb\nc\n', 'a\nnew\nb\nc\nW\n', False),
+            # A heading in a code block is none.
+            ('## A\na\n', '## A\na\n## W\nw\n', '## A\na\n## N\n```\n# x\n```\nn\n',
+             '## A\na\n## W\nw\n## N\n```\n# x\n```\nn\n', False),
         ]
         for approved, waiting, left, result, stayed in cases:
             with self.subTest(approved=approved, waiting=waiting, left=left):
@@ -1005,6 +1022,9 @@ class HelperTests(unittest.TestCase):
         for waiting in ('\n' * most, '<' * (most // 2) + '\n<' * (most // 4), approved + '\n' * (most - len(approved)),
                         '\n' + approved + '\n' * (most - len(approved))):
             module.merge_lessons(waiting, approved, changed)
+        for text in ('\n' * most, '- x\n' * (most // 4), '# x\n' * (most // 4), '- x\n\n' * (most // 5)):
+            module.merge_lessons(text, text[::2], text[:most // 2])
+            module.merge_lessons(text + 'w\n', text, changed)
         self.assertLess(time.monotonic() - started, 15)
 
     def test_a_path_that_is_not_utf8_is_never_listed(self):

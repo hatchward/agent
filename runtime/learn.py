@@ -26,7 +26,7 @@ and against the agent's leftovers, not a boundary: git and gh run from the
 system's own directories, with git configuration this step writes, and every
 checkout's .git/config is put back before the step's own git commands run.
 """
-import difflib
+import collections
 import json
 import os
 from pathlib import Path
@@ -414,106 +414,115 @@ def lines(text):
     return re.findall(r'[^\n]*\n', text)
 
 
-def embed(part, whole):
-    """Where each line of `part` is in `whole`, in order and as early as possible, or None when it isn't all there."""
-    places, at = [], 0
-    for line in part:
-        while at < len(whole) and whole[at] != line:
-            at += 1
-        if at == len(whole):
-            return None
-        places.append(at)
-        at += 1
-    return places
+def marked(text):
+    """Each line, the level of the heading it is (0 for none), and whether it is in a code block."""
+    fence = None
+    for line in lines(text):
+        mark = re.match(r' {0,3}(```|~~~)', line)
+        if mark and fence in (None, mark[1]):
+            fence = None if fence else mark[1]
+            yield line, 0, True
+        else:
+            heading = None if fence else re.match(r' {0,3}(#{1,6})\s', line)
+            yield line, len(heading[1]) if heading else 0, bool(fence)
+
+
+def lesson_level(texts):
+    """The level of heading that starts a lesson, or 0: the highest that isn't just the title all texts share."""
+    levels = {}
+    for text in texts:
+        for line, level, _ in marked(text):
+            if level:
+                levels.setdefault(level, []).append(line.strip())
+    return min((level for level, found in levels.items() if len(set(found)) > 1 or len(found) != len(texts)), default=0)
+
+
+def lessons_in(text, level):
+    """The text as lessons, in order: (its text, whether it starts with a heading).
+
+    A lesson is a heading of at most `level` and all under it. Before the first of those, where
+    nothing says what belongs together, it is each line with the indented ones that follow.
+    """
+    found, headed = [], False
+    for line, heading, fenced in marked(text):
+        starts = 0 < heading <= level
+        if starts or not found or not (headed or fenced or line[0].isspace()):
+            headed = starts
+            found.append(([], headed))
+        found[-1][0].append(line)
+    return [(''.join(lesson), headed) for lesson, headed in found]
 
 
 def merge_lessons(waiting, approved, changed):
     """What the agent changed in the approved lessons, made to the ones waiting for review.
 
-    (the text, whether a passage it removed had to stay). The agent never saw the waiting lessons,
-    and a line of theirs may well read like one it removed. So nothing is removed unless its place
-    is certain: the approved lessons are all in the waiting ones, either at the start or with only
-    one way to find the passage. git's own merges align lines that merely look alike: they mix two
-    lessons written to one template, and remove lines from the wrong one.
+    (the text, whether a lesson it removed or reworded had to stay). The agent never saw the waiting
+    lessons, and lines of theirs may read like its own. So whole lessons go in and come out, never
+    lines of one: a lesson comes out only if the waiting text has it word for word, and one without
+    a heading only if all before it is as approved too. git's merges, and any other that goes by
+    lines, mix two lessons written to one template, or take a line from the wrong one.
     """
-    old, base, new = lines(waiting), lines(approved), lines(changed)
-    start = old[:len(base)] == base
-    first = list(range(len(base))) if start else embed(base, old)
-    last = first if start or first is None else [len(old) - 1 - i for i in embed(base[::-1], old[::-1])][::-1]
+    texts = [text.lstrip('\n') for text in (waiting, approved, changed)]
+    level = lesson_level(texts)
+    old, base, new = ([(text.rstrip(), headed) for text, headed in lessons_in(text, level)] for text in texts)
+    plain = sum(not headed for _, headed in old)  # the waiting lessons without a heading come first
+    same = next((i for i, (a, b) in enumerate(zip(old, base)) if a != b), min(len(old), len(base)))
+    where = {}
+    for i, lesson in enumerate(old):
+        where.setdefault(lesson, []).append(i)
 
-    def holds(run, at):
-        return at + len(run) <= len(old) and old[at:at + len(run)] == run
+    def gaps(text, other):
+        """The lessons of `text` that `other` lacks, by the lesson they follow that both have."""
+        left, found, after = collections.Counter(other), {}, None
+        for i, lesson in enumerate(text):
+            if left[lesson]:
+                left[lesson] -= 1
+                after = lesson, left[lesson]
+            else:
+                found.setdefault(after, []).append(i)
+        return found, after
 
-    def places(a, b):
-        """The waiting lines that are the approved lines a to b, or None when that isn't certain."""
-        if first is None:
-            return None
-        if start:
-            return list(range(a, b))
-        if sum(holds(base[a:b], i) for i in range(len(old))) == 1 and holds(base[a:b], first[a]):
-            return list(range(first[a], first[a] + b - a))
-        found = []
-        for i in range(a, b):
-            if base[i].strip():
-                if first[i] != last[i]:
-                    return None
-                found.append(first[i])
-            elif found and holds(base[i:i + 1], found[-1] + 1):
-                found.append(found[-1] + 1)
-        return found or None
+    def place(i):
+        """Where the approved lesson i is in the waiting ones, or None when that isn't certain."""
+        if i < same:
+            return i
+        return where[base[i]][0] if base[i][1] and len(where.get(base[i], [])) == 1 else None
 
-    def lesson(c, d):
-        """The lines c to d of the agent's text, and the rest of the lessons they are in, by heading."""
-        while c < d and not new[c].strip():
-            c += 1
-        heads = [i for i, line in enumerate(new) if line.startswith('#')]
-        return max([i for i in heads if i <= c], default=c), min([i for i in heads if i >= d], default=len(new) if heads else d)
+    removed, _ = gaps(base, new)
+    added, final = gaps(new, base)
+    left, kept = collections.Counter(new), {None: -1}
+    for i, lesson in enumerate(base):
+        if left[lesson]:
+            left[lesson] -= 1
+            kept[lesson, left[lesson]] = i
+    headings = {text.split('\n', 1)[0] for text, headed in old if headed}
+    waits = '\0'.join(['', *(lesson for lesson, headed in old if not headed), ''])
+    gone, inserted, stayed = set(), {}, False
+    for after in {**removed, **added}:
+        places = [place(i) for i in removed.get(after, [])]
+        for i, at in zip(removed.get(after, []), places):
+            if at is not None:
+                gone.add(at)
+            elif not base[i][1] or base[i][0].split('\n', 1)[0] in headings:
+                stayed = True  # else the review branch has taken it out already
+        known = [at for at in places if at is not None]
+        before = place(kept[after]) if after in kept and after is not None else None
+        at = known[0] if known else before + 1 if before is not None and after != final else len(old)
+        text = [new[i] for i in added.get(after, [])]
+        loose = [lesson for lesson in text if not lesson[1]]
+        if loose and loose[0] in where and '\0'.join(['', *(lesson for lesson, _ in loose), '']) in waits:
+            loose = []  # they wait already
+        for lesson in loose + [lesson for lesson in text if lesson[1] and lesson not in where]:
+            # One without a heading would join the lesson above it, and one with a heading take those below.
+            inserted.setdefault(max(at, plain) if lesson[1] else min(at, plain), []).append(lesson)
 
-    codes = difflib.SequenceMatcher(None, base, new, autojunk=False).get_opcodes()
-    kept = {c + i: a + i for tag, a, b, c, d in codes if tag == 'equal' for i in range(b - a)}  # new line: approved line
-
-    def certain(i):
-        return start or first is not None and first[i] == last[i]
-
-    gone, inserted, whole, stayed = set(), {}, [], False
-    for tag, a, b, c, d in codes:
-        if tag == 'equal':
-            continue
-        found = places(a, b) if b > a else None
-        if c == d:  # only a removal
-            gone.update(found or [])
-            stayed = stayed or not found
-            continue
-        # The lines it kept of the same lesson are where they were, or the lesson goes in as a whole:
-        # a new one may share lines with an approved one that the review branch doesn't have.
-        s, e = lesson(c, d)
-        inside = all(certain(kept[i]) for i in range(s, e) if i in kept and new[i].strip())
-        at = found[0] if found else None
-        if a == b and a and certain(a - 1):
-            at = first[a - 1] + 1
-        elif a == b == 0 and start:
-            at = 0
-        if inside and at is not None and b < len(base):
-            gone.update(found or [])
-            if not holds(new[c:d], at):
-                inserted.setdefault(at, []).extend(new[c:d])
-        elif inside and (found or a == b) and not any(i in kept for i in range(s, e) if i >= c):
-            gone.update(found or [])
-            whole.append((c, d))  # at the end, after the lessons that wait
-        else:
-            stayed = stayed or b > a
-            whole.append((s, e))
-    appended, done = [], 0
-    for s, e in sorted(whole):
-        part, done = new[max(s, done):e], max(e, done)
-        if part and not any(holds(part, i) for i in range(len(old))):  # or the same lesson waits already
-            appended += part
+    ends = {(lesson.rstrip(), headed): lesson for lesson, headed in lessons_in(texts[2], level)}  # with the blank lines after
     result = []
-    for i, line in enumerate(old):
-        result += inserted.get(i, [])
+    for i, lesson in enumerate([*(lesson for lesson, _ in lessons_in(texts[0], level)), '']):
+        result += [ends[new_one] for new_one in inserted.get(i, [])]
         if i not in gone:
-            result.append(line)
-    return ''.join(result + inserted.get(len(old), []) + appended), stayed
+            result.append(lesson)
+    return ''.join(result), stayed
 
 
 class Refused(Exception):
@@ -655,7 +664,7 @@ def finish_docs(git, approved, args):
             waiting = vault.lessons()
             merged, stayed = (changed, False) if waiting is None else merge_lessons(waiting, approved, changed)
             if stayed:
-                print('hatchward/learn: lessons: the agent removed or reworded a passage that the review branch has '
+                print('hatchward/learn: lessons: the agent removed or reworded a lesson that the review branch has '
                       'changed too; the review branch keeps its own', file=sys.stderr)
             if waiting is not None and merged.strip() == waiting.strip():
                 if stayed:
