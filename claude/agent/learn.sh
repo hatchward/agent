@@ -8,8 +8,9 @@
 # It resumes the run's own session (--continue from the workspace), so the
 # agent looks back at what it actually did. When the run left no session, it
 # starts a fresh one. It adds none of the run's platform sections: the outcome
-# is reported already, and the learn step has no board actions. It may edit
-# the two checkouts hatchward/learn made (--add-dir).
+# is reported already, and the learn step has no board actions. --add-dir
+# names the code checkout alone: Claude Code loads skills, commands and agents
+# from a directory it is given, and the lessons are a file to edit, no more.
 #
 # Exit 2 is a contract error (nothing to run); anything else is claude's own.
 set -euo pipefail
@@ -53,9 +54,8 @@ if [ -n "$(find "$sessions" -maxdepth 1 -name '*.jsonl' -print -quit 2>/dev/null
 else
   echo "agent/learn: the run left no session; starting a fresh one" >&2
 fi
-for dir in "${HATCHWARD_LEARN_CODE_DIR:-}" "${HATCHWARD_LEARN_DOCS_DIR:-}"; do
-  [ -z "$dir" ] || [ ! -d "$dir" ] || args+=(--add-dir "$dir")
-done
+code="${HATCHWARD_LEARN_CODE_DIR:-}"
+[ -z "$code" ] || [ ! -d "$code" ] || args+=(--add-dir "$code")
 
 cd "$project_dir"
 exec claude "${args[@]}" < <(printf '%s\n' "$prompt")

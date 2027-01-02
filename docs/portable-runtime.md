@@ -296,9 +296,10 @@ a learn step only to an image that declares the feature.
 2. **The agent in its own session.** `hatchward/run` starts a new session
    before it clones, and writes its id to `/run/hatchward/agent.sid`. After
    the run, the runner calls `hatchward/stop`, which kills every process of
-   that session as the agent user and waits up to 8 s, inside the
-   contract's 10 s. Exit 0: none is left. Exit 1: the
-   session id is unusable, or a process outlived the wait.
+   the agent user but itself and waits up to 8 s, inside the contract's 10 s.
+   It goes by the user because Claude Code starts each command in a session of
+   its own, which the recorded one doesn't cover. Exit 0: none is left. Exit 1:
+   a process outlived the wait.
 3. **The learn step.** The runner then runs `hatchward/learn` once, bounded at
    600 s, with the rendered learn prompt on stdin:
 
@@ -314,16 +315,24 @@ a learn step only to an image that declares the feature.
    `tests/fixtures/contracts/` and tested against. Exit 0: finished, and `/run/hatchward/learn/result.json` says
    what happened. Exit 1: failed, including a malformed argument list. Exit 2:
    the image has no learn agent (`/usr/local/bin/agent/learn`).
-4. **Two fresh checkouts.** The base branch is fetched into a new repository at
-   `/tmp/hatchward-learn/code`, never a worktree of `/workspace`, so the run's
-   own changes and hooks stay out of it. The vault's `hatchward/lessons` branch
-   (or the docs branch, before that exists) goes to `/tmp/hatchward-learn/docs`.
+4. **A fresh checkout, and the approved lessons.** The base branch is fetched
+   into a new repository at `/tmp/hatchward-learn/code`, never a worktree of
+   `/workspace`, so the run's own changes and hooks stay out of it. The stage's
+   lessons file, as the vault's docs branch has it, is copied to the same path
+   under `/tmp/hatchward-learn/docs`, with nothing beside it. Any run that can
+   reach the vault can push to its `hatchward/lessons` branch, so the vault is
+   never checked out and the agent is given nothing from that branch. It may
+   therefore repeat a lesson that already waits there. A file or a symlink where
+   the lessons' folder belongs, or anything but a regular file of at most 128 KiB
+   at the file's own path, on either branch, is `unreachable` with reason
+   `rejected` until a person repairs the branch; the code half goes ahead.
 5. **The learn agent.** `agent/learn` runs from `/workspace` with the run's
-   environment plus `HATCHWARD_LESSONS_FILE`, `HATCHWARD_LEARN_PR_BODY`,
-   `HATCHWARD_LEARN_CODE_DIR` and `HATCHWARD_LEARN_DOCS_DIR`. Its prompt is the
+   environment plus `HATCHWARD_LESSONS_FILE`, `HATCHWARD_LEARN_PR_BODY` and
+   `HATCHWARD_LEARN_CODE_DIR`. Its prompt is the
    learn prompt and the fixed `## Where to write` section. The Claude image's
    `agent/learn` resumes the run's own Claude session with `--continue`, or
-   starts a fresh one when there is none, and may edit both checkouts. It is
+   starts a fresh one when there is none. Only the code checkout is passed with
+   `--add-dir`, which also loads a directory's skills, commands and agents. It is
    ended with SIGTERM, then SIGKILL 10 s later, at 480 s, so the wrapper keeps
    the rest of the bound for its commits and pushes. What it wrote by then
    still lands.
@@ -338,19 +347,38 @@ a learn step only to an image that declares the feature.
    proxy, never onto the run's. Its body starts with a fixed header and the
    ticket, run and run pull request links, then the agent's
    `$HATCHWARD_LEARN_PR_BODY` (at most 8 KiB).
-7. **The lessons.** Only the lessons file is committed, as a regular file with
-   its `project` and `stage` front matter rewritten, and pushed without force
-   to `hatchward/lessons` for a person to merge. When the branch moved under
-   it, the commit is rebased onto the remote branch and pushed again, up to 3
-   times; a conflict, such as another step changing the same lessons file, is
-   `push_failed`.
+7. **The lessons.** One commit that holds only the lessons file, as a regular
+   file, on `hatchward/lessons` (or the docs branch, before that exists),
+   pushed without force for a person to merge. If that branch's file is still
+   the approved one, or isn't there, the file is the agent's, with `project`
+   and `stage` rewritten; front matter with anything else in it is kept as a
+   person approved it. If the two files differ in anything but a last newline,
+   other changes wait: the whole file stays byte for byte, and one block
+   follows it under `# From another run`. When the agent's lessons are the
+   approved ones, word for word, and then more under a `#` or `##` heading, the
+   block is what it added. In any other case it is all of the agent's lessons,
+   so most of them are there twice, and ones it reworded or took out stay
+   above, until the person who reviews the branch sorts that out; the log says
+   so. The agent's own front matter is left out, and a change to it is logged.
+   When what waits is exactly the agent's lessons, nothing is added and it
+   counts as `pushed`. Any other retry adds its block again. An agent that left
+   an empty file while others wait is `push_failed`, `rejected`, and one that
+   deleted it `unchanged`. A review branch that is behind the docs branch stays
+   behind: merge it with a merge commit. When the branch moves meanwhile, all
+   this is done again on the new tip, up to 3 times. A file that would hold
+   more than the 32 KiB a run reads is not pushed (`push_failed`, `rejected`),
+   unless the change makes it shorter: a full review branch takes no more
+   lessons for the stage until a person merges or trims it.
 8. **The result.** `result.json` (at most 4 KiB) holds `code.state`
    (`pr_opened`, `unchanged`, `fetch_failed`, `push_failed`, `pr_failed` or
    `skipped`, with `pullRequestUrl`, `branch` and `droppedPaths` where they
    apply) and `docs.state` (`pushed`, `unchanged`, `unreachable`,
    `push_failed` or `skipped`, with `reason`: `auth`, `not_found`, `network`
-   or `rejected`). The two are independent. The file is advisory: the agent
-   runs as the same user and could rewrite it.
+   or `rejected`). The two are independent. The step removes any earlier file
+   when it starts and when the agent exits. It writes the code's result before
+   it starts on the lessons, for which it keeps 40 s of its bound, with the docs
+   as `push_failed`, `network` until they are done. The file is advisory: the
+   agent runs as the same user and could rewrite it.
 
 `hatchward/learn` runs as the agent user, so its checks are controls against
 mistakes and against what the agent leaves behind, not a boundary. Its own

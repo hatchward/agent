@@ -17,6 +17,23 @@ All notable changes to the agent images are documented here. Format follows
   `workflow-outcome`. Aider runs no commands of its own, so its CMD pushes the
   branch, opens the pull request and reports the outcome.
 
+### Security
+- Learn: nothing on the vault's `hatchward/lessons` branch, which any run can write and nobody
+  has approved, reaches the learn agent any more. It gets the approved lessons file alone, and
+  the vault is never checked out or passed to Claude Code as a directory.
+
+### Fixed
+- Learn: a file or symlink in the wrong place in the vault no longer stops the code pull
+  request, writes outside the vault, or reports `unchanged`.
+- Learn: while other lessons wait for review, the file stays as it is and a run's new lessons
+  follow in a block of their own, so two runs that learn at once keep both. A contested push
+  is retried whatever the vault's repository is called.
+- Learn: a slow code half leaves time for the lessons, and its result is written first. A
+  `result.json` from before the step is removed.
+- Learn: lessons past the 32 KiB a run reads are `push_failed`, not `pushed`.
+- Learn: a symlink that leaves the checkout through another symlink is left out.
+- `hatchward/stop` and `hatchward/learn` also end commands the agent left in sessions of their own.
+
 ## [0.11.0]
 
 ### Changed
