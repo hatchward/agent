@@ -7,6 +7,8 @@ All notable changes to the agent images are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.12.0]
+
 ### Added
 - `ghcr.io/hatchward/agent:opencode` (OpenCode 2.7.0) and `:goose` (Goose 1.64.0), each
   with a headless CMD that takes `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or
